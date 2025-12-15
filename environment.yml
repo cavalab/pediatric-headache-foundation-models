@@ -1,0 +1,25 @@
+name: pbrain
+channels:
+  - conda-forge
+  - pytorch
+  # - nvidia
+dependencies:
+  - python==3.10
+  - jupyter
+  - pip
+  - pip:
+    # - torch # pytorch
+    # - imbalanced-learn # Need for eli5
+    # - ray[tune]
+    # - pandas
+    # - sage-importance
+    # - matplotlib
+    # - pandas
+    # - seaborn
+    # - scikit-learn
+    # - umap-learn
+    # - numpy
+  # - torchvision
+  # - torchaudio
+  # # - cpuonly
+  # - pytorch-cuda=11.8
