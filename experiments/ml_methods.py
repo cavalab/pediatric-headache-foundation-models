@@ -5,6 +5,12 @@ from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassif
 from sklearn.svm import SVC
 from xgboost import XGBClassifier # !pip install xgboost
 
+# Regression models
+from sklearn.linear_model import Ridge, Lasso, ElasticNet
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+from sklearn.svm import SVR
+
 
 # Hardcoding methods and some variations
 
@@ -131,11 +137,11 @@ class GradientBoostingClassifier_constrained_depth3_estimators5(GradientBoosting
 MLs = [
     LogisticRegression_L1,
     LogisticRegression_L2,
-    LogisticRegression_CV,
+    # LogisticRegression_CV,
 
     DecisionTreeClassifier,
-    DecisionTreeClassifier_depth3,
-    DecisionTreeClassifier_depth4,
+    # DecisionTreeClassifier_depth3,
+    # DecisionTreeClassifier_depth4,
     # DecisionTreeClassifier_depth5,
 
     # XGBClassifier,
@@ -147,14 +153,120 @@ MLs = [
     # HistGradientBoostingClassifier_constrained_depth4_estimators5,
     
     GradientBoostingClassifier,
-    GradientBoostingClassifier_constrained_estimators5,
-    GradientBoostingClassifier_constrained_depth3,
-    GradientBoostingClassifier_constrained_depth3_estimators5,
+    # GradientBoostingClassifier_constrained_estimators5,
+    # GradientBoostingClassifier_constrained_depth3,
+    # GradientBoostingClassifier_constrained_depth3_estimators5,
 
     RandomForestClassifier,
-    RandomForestClassifier_constrained_estimators5, # l2 regularization
-    RandomForestClassifier_constrained_depth3,
-    RandomForestClassifier_constrained_depth3_estimators5,
+    # RandomForestClassifier_constrained_estimators5, # l2 regularization
+    # RandomForestClassifier_constrained_depth3,
+    # RandomForestClassifier_constrained_depth3_estimators5,
 
     # SVC_Proba, 
+]
+
+
+# Regression methods
+
+class Ridge_alpha1(Ridge):
+    def __init__(self, alpha=1.0, random_state=None):
+        super().__init__(alpha=alpha, random_state=random_state)
+
+class Ridge_alpha10(Ridge):
+    def __init__(self, alpha=10.0, random_state=None):
+        super().__init__(alpha=alpha, random_state=random_state)
+
+
+class Lasso_alpha1(Lasso):
+    def __init__(self, alpha=1.0, random_state=None):
+        super().__init__(alpha=alpha, random_state=random_state)
+
+class Lasso_alpha01(Lasso):
+    def __init__(self, alpha=0.1, random_state=None):
+        super().__init__(alpha=alpha, random_state=random_state)
+
+
+class ElasticNet_alpha1(ElasticNet):
+    def __init__(self, alpha=1.0, l1_ratio=0.5, random_state=None):
+        super().__init__(alpha=alpha, l1_ratio=l1_ratio, random_state=random_state)
+
+
+class DecisionTreeRegressor_depth3(DecisionTreeRegressor):
+    def __init__(self, max_depth=3, random_state=None):
+        super().__init__(max_depth=max_depth, random_state=random_state)
+
+class DecisionTreeRegressor_depth4(DecisionTreeRegressor):
+    def __init__(self, max_depth=4, random_state=None):
+        super().__init__(max_depth=max_depth, random_state=random_state)
+
+class DecisionTreeRegressor_depth5(DecisionTreeRegressor):
+    def __init__(self, max_depth=5, random_state=None):
+        super().__init__(max_depth=max_depth, random_state=random_state)
+
+
+class RandomForestRegressor_constrained_estimators5(RandomForestRegressor):
+    def __init__(self, min_samples_leaf=10, n_estimators=5, random_state=None):
+        super().__init__(min_samples_leaf=min_samples_leaf,
+                         n_estimators=n_estimators,
+                         random_state=random_state)
+
+class RandomForestRegressor_constrained_depth3(RandomForestRegressor):
+    def __init__(self, min_samples_leaf=10, max_depth=3, random_state=None):
+        super().__init__(min_samples_leaf=min_samples_leaf,
+                         max_depth=max_depth,
+                         random_state=random_state)
+        
+class RandomForestRegressor_constrained_depth3_estimators5(RandomForestRegressor):
+    def __init__(self, min_samples_leaf=10, max_depth=3, n_estimators=5, random_state=None):
+        super().__init__(min_samples_leaf=min_samples_leaf,
+                         max_depth=max_depth,
+                         n_estimators=n_estimators,
+                         random_state=random_state)
+
+
+class GradientBoostingRegressor_constrained_estimators5(GradientBoostingRegressor):
+    def __init__(self, min_samples_leaf=10, n_estimators=5, random_state=None):
+        super().__init__(min_samples_leaf=min_samples_leaf,
+                         n_estimators=n_estimators,
+                         random_state=random_state)
+
+class GradientBoostingRegressor_constrained_depth3(GradientBoostingRegressor):
+    def __init__(self, min_samples_leaf=10, 
+                 max_depth=3, random_state=None):
+        super().__init__(min_samples_leaf=min_samples_leaf,
+                         max_depth=max_depth,
+                         random_state=random_state)
+        
+class GradientBoostingRegressor_constrained_depth3_estimators5(GradientBoostingRegressor):
+    def __init__(self, min_samples_leaf=10, n_estimators=5, 
+                 max_depth=3, random_state=None):
+        super().__init__(min_samples_leaf=min_samples_leaf,
+                         max_depth=max_depth,
+                         n_estimators=n_estimators,
+                         random_state=random_state)
+
+
+# List of regression methods used in the experiments
+Regressors = [
+    Ridge_alpha1,
+    Ridge_alpha10,
+
+    Lasso_alpha1,
+    Lasso_alpha01,
+
+    ElasticNet_alpha1,
+
+    DecisionTreeRegressor,
+    # DecisionTreeRegressor_depth3,
+    # DecisionTreeRegressor_depth4,
+
+    GradientBoostingRegressor,
+    # GradientBoostingRegressor_constrained_estimators5,
+    # GradientBoostingRegressor_constrained_depth3,
+    # GradientBoostingRegressor_constrained_depth3_estimators5,
+
+    RandomForestRegressor,
+    # RandomForestRegressor_constrained_estimators5,
+    # RandomForestRegressor_constrained_depth3,
+    # RandomForestRegressor_constrained_depth3_estimators5,
 ]
