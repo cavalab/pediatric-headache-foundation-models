@@ -72,17 +72,16 @@ def explain_classifier(args):
     os.makedirs(output_dir, exist_ok=True)
     
     # Determine which ML methods to use
-    gb_methods = [m for m in ml_methods.MLs if 'GradientBoosting' in m.__class__.__name__]
+    MLs_to_use = ml_methods.MLs
     if args.ml_methods is not None:
         # Filter MLs based on provided method names
         method_dict = {cls.__name__: cls for cls in ml_methods.MLs}
         MLs_to_use = [method_dict[name] for name in args.ml_methods if name in method_dict]
         if not MLs_to_use:
             print("Warning: No valid ML methods found. Using default GradientBoosting methods.")
-            MLs_to_use = gb_methods
-    else:
-        # Default: Selecting only GB methods (last 8 to last 4)
-        MLs_to_use = gb_methods
+            MLs_to_use = ml_methods.MLs
+
+    print("Methods to use:", MLs_to_use)
 
     # Load data
     X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir, 
@@ -100,7 +99,7 @@ def explain_classifier(args):
           "headache samples, and a total of", len(y), "individuals")
 
     model_importances = {}  # Collect all model explanations 
-    for ML in MLs_to_use:
+    for ML in tqdm(MLs_to_use, desc="Processing ML methods"):
         model_name = ML.__name__
         model_importances[model_name] = []
 
@@ -111,7 +110,7 @@ def explain_classifier(args):
             X_boot, y_boot = resample(
                 X, y, replace=True, n_samples=len(X), random_state=seed)
             
-            clf_importances = ML().fit(X_boot, y_boot)
+            clf_importances = ML(random_state=seed).fit(X_boot, y_boot)
 
             # Explaining X so I can average by sample later
             model_importances[model_name].append(calc_shap(clf_importances, X))
@@ -132,8 +131,6 @@ if __name__ == "__main__":
                         help='Directory containing data files (default: ../data/)')
     parser.add_argument('--seed', type=int, default=42,
                         help='Random seed for reproducibility (default: 42)')
-    parser.add_argument('--max_features', type=int, default=16,
-                        help='Maximum number of features to show in plots (default: 16)')
     parser.add_argument('--bootstrap_reps', type=int, default=1000,
                         help='Number of bootstrap repetitions (default: 1000)')
     parser.add_argument('--normalize', action='store_true',
