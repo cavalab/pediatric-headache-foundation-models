@@ -5,7 +5,10 @@ import torch
 torch.manual_seed(0)
 
 from sklearn.model_selection import train_test_split
+from sklearn.metrics import confusion_matrix
 from sklearn import preprocessing
+
+from dateutil.relativedelta import relativedelta
 
 from name_mapping import region_abbreviations
 
@@ -40,10 +43,8 @@ def read_data(dataset, random_state, data_dir, *,
         
         # We do not normalize because data is already between [0,1]. normalizing
         # may be a problem when using data from different cohorts
-        if normalize is not False:
+        if normalize is not False and normalize is not None:
             scaler  = preprocessing.MinMaxScaler()
-            if normalize is not None:
-                scaler = normalize
                 
             X_train = scaler.fit_transform(X_train)
 
@@ -121,6 +122,84 @@ def cohorts_as_dataframe(*, seed, data_dir, normalize, flattened, split):
     return X, y, labels
 
 
+def load_data_regression_task(*, target_feature, seed, data_dir, normalize, flattened, split):
+    
+    if target_feature not in ['hit6_total', 'csi_total', 'Age']:
+        raise ValueError(f"target_feature must be one of 'hit6_total', 'csi_total', or 'Age', got {target_feature}")
+    
+    # Load connectivity data
+    data_control, _, labels, scaler = read_data(
+        'Control_Mar_26_25', seed, data_dir, normalize=normalize,
+        flattened=True, split=False, ignore_labels=False
+    )
+
+    data_headache, _, _, _ = read_data(
+        'Headache_Mar_26_25', seed, data_dir, normalize=scaler,
+        flattened=True, split=False, ignore_labels=True
+    )
+
+    # Extract lower triangular indices (48x48 matrix), ignoring diagonal
+    tril_indices = np.tril_indices(48, -1)
+
+    # Using abbreviations
+    labels = [region_abbreviations[l] for l in labels]
+    labels_np = np.array(labels)
+    labels_pairs = [f"{l1} to {l2}" for (l1, l2) in zip(labels_np[tril_indices[0]], labels_np[tril_indices[1]])]
+    print("created", len(labels_pairs), "features")
+
+    def extract_tril(X, index=None):
+        tril_indices = np.tril_indices(48, -1)
+        X_tril = X[:, [row*48+col for row, col in zip(*tril_indices)]]
+        df = pd.DataFrame(data=X_tril, columns=labels_pairs)
+        if index is not None:
+            df.index = index
+        return df
+
+    # Load original data to preserve indices
+    data_control_df = pd.read_csv(f'{data_dir}/Control_Mar_26_25_tabular.csv', index_col=0).astype(np.float32)
+    data_headache_df = pd.read_csv(f'{data_dir}/Headache_Mar_26_25_tabular.csv', index_col=0).astype(np.float32)
+    
+    data_control_hat = extract_tril(data_control, index=data_control_df.index)
+    data_headache_hat = extract_tril(data_headache, index=data_headache_df.index)
+
+    # Load demographic and score data
+    demographics = pd.read_excel(f"{data_dir}/3_26_25_labels.xlsx")
+    demographics = demographics.drop(columns=['Study ID']).rename(columns={'Study ID.1': 'Study ID'}).set_index('Study ID')
+
+    scores = pd.read_excel(f"{data_dir}/3_26_25_raw_data.xlsx", usecols=['sid_demo', 'hit6_total', 'csi_total']).set_index('sid_demo')
+    
+    # Calculate Age
+    demographics['Date of birth'] = pd.to_datetime(demographics['Date of birth'], format='%m/%d/%y')
+    demographics['Date'] = pd.to_datetime(demographics['Date'], format='%m/%d/%y')
+    demographics['Age'] = [relativedelta(a, b).years for a, b in zip(demographics['Date'], demographics['Date of birth'])]
+
+    demographics = demographics.join(scores)
+
+    # Join connectivity data with demographics
+    data_headache_with_demo = data_headache_hat.join(demographics)
+    data_control_with_demo = data_control_hat.join(demographics)
+
+    # Add cohort labels (0 = control, 1 = headache)
+    data_control_with_demo['cohort'] = 0
+    data_headache_with_demo['cohort'] = 1
+
+    # Combine both cohorts
+    df = pd.concat([data_control_with_demo, data_headache_with_demo], axis=0)
+
+    # Filter samples that have the target feature (remove NaN). Our tabular.csv files
+    # were already pre-processed to have only valid inputs
+    df_filtered = df.dropna(subset=[target_feature])
+
+    print(f"Total samples with {target_feature}: {len(df_filtered)}")
+
+    # Separate features (X), target (y), and cohort
+    X = df_filtered[labels_pairs]
+    y = df_filtered[target_feature].values # Making it an np array
+    cohort = df_filtered['cohort'].values # Making it an np array
+
+    return X, y, cohort, labels
+
+
 def count_sklearn_tree_leaves(tree):
     """Count the number of leaves in a sklearn decision tree."""
     n_nodes = tree.tree_.node_count
@@ -138,12 +217,12 @@ def count_sklearn_tree_leaves(tree):
 
 def estimate_model_size(clf, n_features):
     """
-    Estimate the program size of a trained classifier.
+    Estimate the program size of a trained classifier or regressor.
     
     Parameters:
     -----------
-    clf : classifier object
-        The trained classifier
+    clf : classifier or regressor object
+        The trained model
     n_features : int
         The number of features in the dataset
         
@@ -154,11 +233,21 @@ def estimate_model_size(clf, n_features):
     model_name = clf.__class__.__name__
     size = n_features
     
-    if "LogisticRegression" in model_name:
+    # Handle linear models (both classification and regression)
+    if "LogisticRegression" in model_name \
+    or "Ridge" in model_name \
+    or "Lasso" in model_name \
+    or "ElasticNet" in model_name:
         # Multiply by 3: w * feature
-        size = 3 * np.count_nonzero(clf.coef_[0])
-        # Add sum between each feature
-        size = size + np.count_nonzero(clf.coef_[0]) - 1
+        if hasattr(clf, 'coef_'):
+            if len(clf.coef_.shape) > 1:
+                # Classification case
+                size = 3 * np.count_nonzero(clf.coef_[0])
+                size = size + np.count_nonzero(clf.coef_[0]) - 1
+            else:
+                # Regression case
+                size = 3 * np.count_nonzero(clf.coef_)
+                size = size + np.count_nonzero(clf.coef_) - 1
         
     elif "RandomForest" in model_name:
         size = 0
@@ -178,13 +267,34 @@ def estimate_model_size(clf, n_features):
         nodes_per_tree = tree_df.groupby("Tree").size()
         size = nodes_per_tree.sum()
         
-    elif "GradientBoostingClassifier" in model_name:
+    elif "GradientBoosting" in model_name:
         size = 0
-        for i in clf.estimators_:  # here estimators_ is a 2d array of decision trees, not 1d like RF
-            for tree in i:
-                # Each inner node = 2 (feature + comparison)
+        if hasattr(clf.estimators_, 'shape') and len(clf.estimators_.shape) > 1:
+            # Classifier: estimators_ is a 2d array of decision trees
+            for i in clf.estimators_:
+                for tree in i:
+                    # Each inner node = 2 (feature + comparison)
+                    size += 2 * tree.tree_.node_count
+                    # Subtract 1 per leaf
+                    size -= count_sklearn_tree_leaves(tree)
+        else:
+            # Regressor: estimators_ is a 1d array of decision trees
+            for tree in clf.estimators_:
                 size += 2 * tree.tree_.node_count
-                # Subtract 1 per leaf
                 size -= count_sklearn_tree_leaves(tree)
     
     return size
+
+
+def sensitivity(y_true, y_pred):
+    # true positive rate, TP/(TP+FN)
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
+
+    return tp/(tp+fn)
+
+
+def specificity(y_true, y_pred):
+    # true positive rate, TN/(TN+FP)
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
+    
+    return tn/(tn+fp)
