@@ -15,7 +15,7 @@ from sklearn.metrics import (
 
 # Custom module imports
 import ml_methods
-from utils import cohorts_as_dataframe, estimate_model_size
+from utils import cohorts_as_dataframe, estimate_model_size, sensitivity, specificity
 
 
 def run_experiment(args):
@@ -23,14 +23,14 @@ def run_experiment(args):
     ################################
     # LOAD DATA
     ################################
+    # seed argument is used only if split=True. We are not doing this here,
+    # we actually want to load all data and do a leave-one-out experiment.
     X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir, 
         normalize=args.normalize, flattened=True, split=False)
 
-    # Shuffle data
-    shuffled = np.arange(len(y))
-    np.random.shuffle(shuffled)
-    X = X.iloc[shuffled, :]
-    y = y[shuffled]
+    # Store original indices and cohort for later retrieval in original order
+    original_indices = np.arange(len(y))
+    cohort = y.copy()  # y is the cohort label (0=control, 1=headache)
 
     print("Final df size", X.shape, y.shape)
 
@@ -62,43 +62,59 @@ def run_experiment(args):
 
         for conf in ['all features']:
             for seed in tqdm(range(args.bootstrap_reps), desc=f"{conf} - {model_name}"):
+                # Shuffle data for this trial using the seed
+                rng = np.random.RandomState(seed)
+                shuffled_indices = np.arange(len(y))
+                rng.shuffle(shuffled_indices)
+                
+                X_shuffled = X.iloc[shuffled_indices, :]
+                y_shuffled = y[shuffled_indices]
+                cohort_shuffled = cohort[shuffled_indices]
+                original_indices_shuffled = original_indices[shuffled_indices]
+                
                 loo = LeaveOneOut()
-                one_out_predict = np.zeros(len(y))
-                one_out_predict_proba = np.zeros((len(y), 2))
-                one_out_target = np.zeros(len(y))
+                one_out_predict = np.zeros(len(y_shuffled))
+                one_out_predict_proba = np.zeros(len(y_shuffled))
+                one_out_target = np.zeros(len(y_shuffled))
 
-                for i, (train_index, test_index) in enumerate(loo.split(X)):
-                    X_train, X_test = X.iloc[train_index], X.iloc[test_index]
-                    y_train, y_test = y[train_index], y[test_index]
+                for i, (train_index, test_index) in enumerate(loo.split(X_shuffled)):
+                    X_train, X_test = X_shuffled.iloc[train_index], X_shuffled.iloc[test_index]
+                    y_train, y_test = y_shuffled[train_index], y_shuffled[test_index]
 
                     with warnings.catch_warnings(action="ignore"):
                         clf = ML(random_state=seed).fit(X_train, y_train)
 
                     one_out_predict[test_index[0]] = clf.predict(X_test)[0]
-                    one_out_predict_proba[test_index[0]] = clf.predict_proba(X_test)[0]
+                    one_out_predict_proba[test_index[0]] = clf.predict_proba(X_test)[0, 1] # single prediction, will have pred proba for class 0 and 1
                     one_out_target[test_index[0]] = y_test[0]
 
-                # Store for plotting
+                # Store for plotting with original indices for retrieval in original order
                 model_results[model_name].append({
                     "conf" : conf, 
                     "y_true": one_out_target.copy(),
-                    "y_score": one_out_predict_proba[:, 1].copy(),
+                    "y_score": one_out_predict_proba.copy(),
+                    "cohort": cohort_shuffled.copy(),
+                    "original_index": original_indices_shuffled.copy(),
                 })
 
+                # From sklearn docs: In the binary case, balanced accuracy is equal
+                # to the arithmetic mean of sensitivity (true positive rate) and
+                # specificity (true negative rate).
                 for m in [balanced_accuracy_score, accuracy_score,
-                        precision_score, average_precision_score,
-                        f1_score, roc_auc_score, confusion_matrix]:
+                          precision_score, average_precision_score,
+                          f1_score, roc_auc_score, confusion_matrix,
+                          sensitivity, specificity]:
 
                     res = pd.NA
                     if m in [precision_score, f1_score]:
                         res = m(one_out_target, one_out_predict, average="micro")
                     elif m == average_precision_score:
-                        res = m(one_out_target, one_out_predict_proba[:, 1], pos_label=1)
+                        res = m(one_out_target, one_out_predict_proba, pos_label=1)
                     elif m == roc_auc_score:
-                        y_score = one_out_predict_proba[:, 1]
+                        y_score = one_out_predict_proba
                         res = m(one_out_target, y_score)
                     elif m == confusion_matrix:
-                        cm = confusion_matrix(one_out_target, one_out_predict, labels=np.unique(y))
+                        cm = confusion_matrix(one_out_target, one_out_predict, labels=np.unique(y_shuffled))
                         res = str(cm.flatten().tolist())
                     else:
                         res = m(one_out_target, one_out_predict)
@@ -131,8 +147,8 @@ if __name__ == "__main__":
                         help='Directory containing data files (default: ../data/)')
     parser.add_argument('--normalize', action='store_true',
                         help='Normalize the data (default: False)')
-    parser.add_argument('--seed', type=int, default=14724,
-                        help='Random seed for reproducibility (default: 14724)')
+    parser.add_argument('--seed', type=int, default=42,
+                        help='Random seed for reproducibility (default: 42).')
     parser.add_argument('--rdir', type=str, default='../results',
                         help='Results directory (default: ../results)')
     parser.add_argument('--bootstrap_reps', type=int, default=100,
