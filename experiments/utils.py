@@ -25,7 +25,6 @@ def read_data(dataset, random_state, data_dir, *,
     
     labels = []
     X_train, X_test = None, None
-    scaler = None
     try:
         # Our data (HCP, control, and headache) have an index col
         df = pd.read_csv(f'{data_dir}/{dataset}_tabular.csv', index_col=0).astype(np.float32)
@@ -43,13 +42,19 @@ def read_data(dataset, random_state, data_dir, *,
         
         # We do not normalize because data is already between [0,1]. normalizing
         # may be a problem when using data from different cohorts
-        if normalize is not False and normalize is not None:
-            scaler  = preprocessing.MinMaxScaler()
-                
-            X_train = scaler.fit_transform(X_train)
+        scaler = None
+        if isinstance(normalize, preprocessing.MinMaxScaler):
+            print(f'Using pre-fitted minmax scaler to normalize {dataset} data')
+            scaler = normalize
+        elif normalize is not False and normalize is not None:
+            print(f'Creating new instance of minmax scaler using {dataset} data')
+            scaler = preprocessing.MinMaxScaler().fit(X_train)
+
+        if scaler is not None:
+            X_train = scaler.transform(X_train)
 
             if split: # In case we have a test partition
-                X_test  = scaler.transform(X_test)
+                X_test = scaler.transform(X_test)
 
         # Making it in the format (channels, width, height).
         # We need to know the dataset in order to properly reshape it.
@@ -66,10 +71,17 @@ def read_data(dataset, random_state, data_dir, *,
         raise e
         
 
-def cohorts_as_dataframe(*, seed, data_dir, normalize, flattened, split):
-    # Load data
-    data_control, _, labels, scaler = read_data(
-        'Control_Mar_26_25', seed, data_dir, normalize=normalize,
+def cohorts_as_dataframe(*, seed, data_dir, normalize, flattened, split, return_data_scale=False):
+
+    # Load HPC data --- our cohorts will be normalized based on HCP
+    data_scale, _, labels, scaler = read_data(
+        'HCP', seed, data_dir, normalize=normalize,
+        flattened=True, split=False, ignore_labels=False
+    )
+
+    # Load our cohorts
+    data_control, _, _, _ = read_data(
+        'Control_Mar_26_25', seed, data_dir, normalize=scaler,
         flattened=True, split=False, ignore_labels=False
     )
 
@@ -92,11 +104,8 @@ def cohorts_as_dataframe(*, seed, data_dir, normalize, flattened, split):
         X = X[:, [row*48+col for row, col in zip(*tril_indices)]]  # Gets bottom row of each sample
         return pd.DataFrame(data=X, columns=labels_pairs)
 
-    data_control = extract_tril(data_control)
-    data_headache = extract_tril(data_headache)
-
-    data_control_as_df = pd.DataFrame(data=data_control, columns=labels_pairs)
-    data_headache_as_df = pd.DataFrame(data=data_headache, columns=labels_pairs)
+    data_control_as_df = extract_tril(data_control)
+    data_headache_as_df = extract_tril(data_headache)
 
     print("control and headache dataset shape")
     print(data_control.shape)
@@ -119,6 +128,11 @@ def cohorts_as_dataframe(*, seed, data_dir, normalize, flattened, split):
 
     y = np.array(y)
 
+    if return_data_scale:
+        Xscale = pd.DataFrame(data=extract_tril(data_scale), columns=labels_pairs)
+        
+        return X, y, labels, Xscale
+    
     return X, y, labels
 
 
@@ -128,8 +142,15 @@ def load_data_regression_task(*, target_feature, seed, data_dir, normalize, flat
         raise ValueError(f"target_feature must be one of 'hit6_total', 'csi_total', or 'Age', got {target_feature}")
     
     # Load connectivity data
-    data_control, _, labels, scaler = read_data(
-        'Control_Mar_26_25', seed, data_dir, normalize=normalize,
+
+    # Load HPC data --- our cohorts will be normalized based on HCP
+    data_scale, _, labels, scaler = read_data(
+        'HCP', seed, data_dir, normalize=normalize,
+        flattened=True, split=False, ignore_labels=False
+    )
+
+    data_control, _, _, _ = read_data(
+        'Control_Mar_26_25', seed, data_dir, normalize=scaler,
         flattened=True, split=False, ignore_labels=False
     )
 
