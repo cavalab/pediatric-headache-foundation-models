@@ -19,6 +19,7 @@ dependencies:
     # - scikit-learn
     # - umap-learn
     # - numpy
+    # - mamba_ssm
   # - torchvision
   # - torchaudio
   # # - cpuonly
