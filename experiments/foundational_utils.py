@@ -17,6 +17,7 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 from pathlib import Path
+from utils import read_data
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +152,7 @@ def _pid_from_path(path):
     return m.group(1) if m else os.path.splitext(os.path.basename(path))[0]
 
 
-def load_fmri_items(fmri_dir, demographics_csv, scores_csv,
+def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
                     require_shape=(90, 90, 60, 120)):
     """
     Discover NIfTI files in fmri_dir and attach cohort/age/score labels.
@@ -159,6 +160,14 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv,
     Returns a list of dicts with keys:
         pid, path, img, shape, cohort, age, hit6_total, csi_total
     """
+
+    if fc_path:
+        # Load FR data and keeping only with the same indexes. We can go with
+        # default values --- we just want the indexes
+        data_control = pd.read_csv(f'{fc_path}/Control_Mar_26_25_tabular.csv', index_col=0).astype(np.float32)
+        data_headache = pd.read_csv(f'{fc_path}/Headache_Mar_26_25_tabular.csv', index_col=0).astype(np.float32)
+        valid_indexes = data_control.index.tolist() + data_headache.index.tolist()
+
     demographics = pd.read_csv(
         demographics_csv,
         usecols=['sid_demo', 'cohort', 'age']
@@ -183,6 +192,13 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv,
             continue
 
         pid = _pid_from_path(p)
+
+        # Skipping data if there is no FC results for the patient
+        # (so results match)
+        if fc_path:
+            if pid not in valid_indexes:
+                continue
+
         entry = {
             'pid': pid,
             'path': p,
