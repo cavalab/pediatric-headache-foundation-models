@@ -183,7 +183,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Train ML regressors on headache/control data')
     
     parser.add_argument('--target', type=str, required=True,
-                        choices=['hit6_total', 'csi_total', 'Age'],
+                        choices=['hit6_total', 'csi_total', 'age'],
                         help='Target feature for regression (required)')
     parser.add_argument('--data_dir', type=str, default='../data/',
                         help='Directory containing data files (default: ../data/)')

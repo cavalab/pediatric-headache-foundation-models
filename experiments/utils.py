@@ -138,8 +138,8 @@ def cohorts_as_dataframe(*, seed, data_dir, normalize, flattened, split, return_
 
 def load_data_regression_task(*, target_feature, seed, data_dir, normalize, flattened, split):
     
-    if target_feature not in ['hit6_total', 'csi_total', 'Age']:
-        raise ValueError(f"target_feature must be one of 'hit6_total', 'csi_total', or 'Age', got {target_feature}")
+    if target_feature not in ['hit6_total', 'csi_total', 'age']:
+        raise ValueError(f"target_feature must be one of 'hit6_total', 'csi_total', or 'age', got {target_feature}")
     
     # Load connectivity data
 
@@ -184,16 +184,14 @@ def load_data_regression_task(*, target_feature, seed, data_dir, normalize, flat
     data_headache_hat = extract_tril(data_headache, index=data_headache_df.index)
 
     # Load demographic and score data
-    demographics = pd.read_excel(f"{data_dir}/3_26_25_labels.xlsx")
-    demographics = demographics.drop(columns=['Study ID']).rename(columns={'Study ID.1': 'Study ID'}).set_index('Study ID')
 
-    scores = pd.read_excel(f"{data_dir}/3_26_25_raw_data.xlsx", usecols=['sid_demo', 'hit6_total', 'csi_total']).set_index('sid_demo')
+    demographics = pd.read_csv(
+        f"{data_dir}/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv",
+        usecols=['sid_demo', 'cohort', 'age']
+    ).set_index('sid_demo')
+
+    scores = pd.read_excel(f"{data_dir}/CSI_HIT6.xlsx", usecols=['sid_demo', 'hit6_total', 'csi_total']).set_index('sid_demo')
     
-    # Calculate Age
-    demographics['Date of birth'] = pd.to_datetime(demographics['Date of birth'], format='%m/%d/%y')
-    demographics['Date'] = pd.to_datetime(demographics['Date'], format='%m/%d/%y')
-    demographics['Age'] = [relativedelta(a, b).years for a, b in zip(demographics['Date'], demographics['Date of birth'])]
-
     demographics = demographics.join(scores)
 
     # Join connectivity data with demographics

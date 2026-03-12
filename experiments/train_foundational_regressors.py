@@ -63,6 +63,7 @@ def run_experiment(args):
         items = load_fmri_items(
             fmri_dir=args.fmri_dir,
             demographics_csv=args.demographics_csv,
+            fc_path=args.fc_path,
             scores_csv=args.scores_csv,
         )
         print("Extracting GAP embeddings...")
@@ -242,8 +243,10 @@ if __name__ == "__main__":
     parser.add_argument('--demographics_csv', type=str,
                         default='../../data/processed/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv',
                         help='CSV with sid_demo, cohort, age columns')
+    parser.add_argument('--fc_path', type=str, default='',
+                        help='Directory containing FC items. Will use only fMRI if there is a corresponding FC matrix for each patient.')
     parser.add_argument('--scores_csv', type=str,
-                        default='../../data/processed/3_26_25_raw_data.xlsx',
+                        default='../../data/processed/CSI_HIT6.xlsx',
                         help='Excel file with sid_demo, hit6_total, csi_total columns')
     parser.add_argument('--neurostorm_path', type=str,
                         default='../../foundational-fmri/NeuroSTORM_git',
