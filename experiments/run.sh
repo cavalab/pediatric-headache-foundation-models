@@ -10,7 +10,7 @@
 # Note: --ml_methods is omitted to use all methods from ml_methods.MLs
 
 RESULTS_DIR="../results/"
-BOOTSTRAP_REPS=10
+BOOTSTRAP_REPS=100
 
 ################################
 # CLASSIFICATION EXPERIMENTS
@@ -42,34 +42,34 @@ BOOTSTRAP_REPS=10
 echo "Running regression experiments..."
 
 # Regression with hit6_total as target
-# echo "Training regressors for hit6_total..."
-# python train_regressors.py \
-#     --target hit6_total \
-#     --data_dir ../data/ \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --normalize \
-#     --bootstrap_reps $BOOTSTRAP_REPS
+echo "Training regressors for hit6_total..."
+python train_regressors.py \
+    --target hit6_total \
+    --data_dir ../data/ \
+    --seed 14724 \
+    --rdir $RESULTS_DIR \
+    --normalize \
+    --bootstrap_reps $BOOTSTRAP_REPS
 
 # Regression with csi_total as target
-# echo "Training regressors for csi_total..."
-# python train_regressors.py \
-#     --target csi_total \
-#     --data_dir ../data/ \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --normalize \
-#     --bootstrap_reps $BOOTSTRAP_REPS
+echo "Training regressors for csi_total..."
+python train_regressors.py \
+    --target csi_total \
+    --data_dir ../data/ \
+    --seed 14724 \
+    --rdir $RESULTS_DIR \
+    --normalize \
+    --bootstrap_reps $BOOTSTRAP_REPS
 
-# Regression with Age as target
-echo "Training regressors for Age..."
-# python train_regressors.py \
-#     --target Age \
-#     --data_dir ../data/ \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --normalize \
-#     --bootstrap_reps $BOOTSTRAP_REPS
+# Regression with age as target
+echo "Training regressors for age..."
+python train_regressors.py \
+    --target age \
+    --data_dir ../data/ \
+    --seed 14724 \
+    --rdir $RESULTS_DIR \
+    --normalize \
+    --bootstrap_reps $BOOTSTRAP_REPS
 
 ################################
 # FOUNDATIONAL MODEL EXPERIMENTS
@@ -87,15 +87,16 @@ EMBS_CACHE="../results/foundational_embeddings.npy"
 
 # # Foundational classification (headache vs control)
 echo "Running foundational classification experiment..."
-python train_foundational_classifiers.py \
-    --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
-    --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-    --scores_csv ../data/3_26_25_raw_data.xlsx \
-    --neurostorm_path ../third-party/NeuroSTORM_git \
-    --embeddings_cache $EMBS_CACHE \
-    --seed 14724 \
-    --rdir $RESULTS_DIR \
-    --bootstrap_reps $BOOTSTRAP_REPS
+# python train_foundational_classifiers.py \
+#     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
+#     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
+#     --fc_path ../data \
+#     --scores_csv ../data/CSI_HIT6.xlsx \
+#     --neurostorm_path ../third-party/NeuroSTORM_git \
+#     --embeddings_cache $EMBS_CACHE \
+#     --seed 14724 \
+#     --rdir $RESULTS_DIR \
+#     --bootstrap_reps $BOOTSTRAP_REPS
 
 # # Foundational regression - age
 # echo "Running foundational regression for age..."
@@ -103,7 +104,8 @@ python train_foundational_classifiers.py \
 #     --target age \
 #     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --scores_csv ../data/3_26_25_raw_data.xlsx \
+#     --fc_path ../data \
+#     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
 #     --seed 14724 \
@@ -116,7 +118,8 @@ python train_foundational_classifiers.py \
 #     --target hit6_total \
 #     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --scores_csv ../data/3_26_25_raw_data.xlsx \
+#     --fc_path ../data \
+#     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
 #     --seed 14724 \
@@ -129,7 +132,8 @@ python train_foundational_classifiers.py \
 #     --target csi_total \
 #     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --scores_csv ../data/3_26_25_raw_data.xlsx \
+#     --fc_path ../data \
+#     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
 #     --seed 14724 \
