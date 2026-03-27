@@ -96,7 +96,7 @@ def read_data(dataset_name, delete_after_preprocess, filename, load_root, save_r
         if dataset_name in ['abcd', 'cobre', 'hcpep']:
             mask_path = path[:-19] + 'brain_mask.nii.gz'
         elif dataset_name == 'movie':
-            mask_path = path[:-57] + 'space-MNI152NLin2009cAsym_desc-brain_mask.nii.gz'
+            mask_path = path[:-19] + 'brain_mask.nii.gz'
         elif dataset_name == 'transdiag':
             mask_path = path[:-19] + 'brainmask.nii.gz'
         elif dataset_name == 'ucla':
