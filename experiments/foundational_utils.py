@@ -23,58 +23,111 @@ from utils import read_data
 # ---------------------------------------------------------------------------
 # Spatial / temporal preprocessing
 # ---------------------------------------------------------------------------
+# Note: fMRI preprocessing is now handled entirely with FSL.
+# See data/Resting_FMRI/apply_preprocess.sh for the FSL preprocessing script.
 
-def select_middle_96(vector):
-    start_index, end_index = [], []
-    for i in range(3):
-        if vector.shape[i] > 96:
-            start_index.append((vector.shape[i] - 96) // 2)
-            end_index.append(start_index[-1] + 96)
+def select_middle_96(img):
+    """
+    Center-crop or pad spatial dimensions to exactly 96x96x96.
+    Uses interpolation to resize to target if current size doesn't allow proper cropping.
+    
+    Args:
+        img: nibabel image
+    
+    Returns:
+        cropped_img: nibabel image with 96x96x96 spatial dims
+    """
+    data = img.get_fdata(dtype=np.float32)
+    
+    # If any dimension is not 96, resample to exactly 96x96x96
+    if data.shape[:3] != (96, 96, 96):
+        # For 4D data, keep time dimension; for 3D, reshape for interpolation
+        if data.ndim == 4:
+            data_tensor = torch.from_numpy(data).permute(3, 0, 1, 2).unsqueeze(1)
         else:
-            start_index.append(0)
-            end_index.append(vector.shape[i])
+            data_tensor = torch.from_numpy(data).unsqueeze(0).unsqueeze(0)
+        
+        # Interpolate to 96x96x96
+        resampled_tensor = F.interpolate(data_tensor, size=(96, 96, 96) if data.ndim == 3 else (96, 96, 96),
+                                         mode='trilinear', align_corners=False)
+        
+        if data.ndim == 4:
+            cropped_data = resampled_tensor.squeeze(1).permute(1, 2, 3, 0).numpy()
+        else:
+            cropped_data = resampled_tensor.squeeze(0).squeeze(0).numpy()
+    else:
+        cropped_data = data
+    
+    cropped_img = nib.Nifti1Image(cropped_data, affine=img.affine)
+    return cropped_img
 
-    if len(vector.shape) == 3:
-        return vector[start_index[0]:end_index[0],
-                      start_index[1]:end_index[1],
-                      start_index[2]:end_index[2]]
-    elif len(vector.shape) == 4:
-        return vector[start_index[0]:end_index[0],
-                      start_index[1]:end_index[1],
-                      start_index[2]:end_index[2], :]
 
-
-def spatial_resampling(data, header, target_voxel_size=(2, 2, 1.5)):
+def spatial_resampling(img, target_voxel_size=(2, 2, 1.5)):
     """
     Resample spatial dims to target_voxel_size.
 
     NOTE: official NeuroSTORM uses (2,2,2). We use (2,2,1.5) so that our data
-    (90×90×60) produces a usable 96-voxel crop after select_middle_96.
-    This differs from the training distribution; interpret results accordingly.
+    (90x90x60) produces a usable 96-voxel crop after select_middle_96.
+    
+    Args:
+        img: nibabel image
+        target_voxel_size: tuple of (x, y, z) voxel sizes
+    
+    Returns:
+        resampled_img: nibabel image with resampled data
     """
+    data = img.get_fdata(dtype=np.float32)
+    header = img.header
+    
     current_voxel_size = header.get_zooms()[:3]
     scale_factors = [c / t for c, t in zip(current_voxel_size, target_voxel_size)]
     new_dims = [int(np.round(dim * scale)) for dim, scale in zip(data.shape[:3], scale_factors)]
+    # print(new_dims)
 
-    data = data.astype(np.float32)
+    # Tira casaco
     if data.ndim == 4:
         data_tensor = torch.from_numpy(data).permute(3, 0, 1, 2).unsqueeze(1)
     else:
         data_tensor = torch.from_numpy(data).unsqueeze(0).unsqueeze(0)
 
+    # Interpola
     resampled_tensor = F.interpolate(data_tensor, size=new_dims,
                                      mode='trilinear', align_corners=False)
+
+    # Bota casaco
     if data.ndim == 4:
-        return resampled_tensor.squeeze(1).permute(1, 2, 3, 0).numpy()
+        resampled_data = resampled_tensor.squeeze(1).permute(1, 2, 3, 0).numpy()
     else:
-        return resampled_tensor.squeeze(0).squeeze(0).numpy()
+        resampled_data = resampled_tensor.squeeze(0).squeeze(0).numpy()
+    
+    # Update affine to reflect new voxel sizes
+    new_affine = img.affine.copy()
+    for i in range(3):
+        sign = np.sign(new_affine[i, i]) if new_affine[i, i] != 0 else 1
+        new_affine[i, i] = sign * target_voxel_size[i]
+    
+    # Create new NIfTI image with resampled data and updated affine
+    resampled_img = nib.Nifti1Image(resampled_data, affine=new_affine)
+
+    return resampled_img
 
 
-def temporal_resampling(data, header, target_time_resolution=0.8, seq_len=20):
+def temporal_resampling(img, target_time_resolution=0.8, seq_len=20):
     """
     Resample temporal dim to target_time_resolution, then center-crop seq_len frames.
     Matches official NeuroSTORM preprocessing_volume.py.
+    
+    Args:
+        img: nibabel image with temporal dimension
+        target_time_resolution: target TR in seconds
+        seq_len: number of frames to keep after resampling
+    
+    Returns:
+        resampled_img: nibabel image with resampled temporal data
     """
+    data = img.get_fdata(dtype=np.float32)
+    header = img.header
+    
     current_tr = header.get_zooms()[3]
     scale_factor = current_tr / target_time_resolution
     original_t = data.shape[3]
@@ -88,59 +141,114 @@ def temporal_resampling(data, header, target_time_resolution=0.8, seq_len=20):
     resampled_data = resampled_tensor.squeeze(0).numpy().reshape(x, y, z, new_t)
 
     start = (new_t - seq_len) // 2
-    return resampled_data[:, :, :, start:start + seq_len]
+    resampled_data = resampled_data[:, :, :, start:start + seq_len]
+    
+    resampled_img = nib.Nifti1Image(resampled_data, affine=img.affine)
+    return resampled_img
 
 
-def preprocess_fmri(img, target_t=20, temporal_sampling='tr_based', verbose=False):
+def preprocess_fmri(img, target_t=20, temporal_sampling='tr_based', verbose=True,
+                    preprocessing_steps=None, target_voxel_size=(2, 2, 1.5)):
     """
     Resample one fMRI volume (nibabel image) to model-ready shape (96,96,96,target_t)
     and return a float32 torch.Tensor.
 
-    temporal_sampling choices: 'tr_based' | 'downsample' | 'center_crop'
+    Args:
+        img: nibabel image
+        target_t: target number of temporal frames
+        temporal_sampling: 'tr_based' | 'downsample' | 'center_crop'.
+        verbose: print step information
+        preprocessing_steps: list of preprocessing steps to apply. Default is the standard
+                            NeuroSTORM pipeline: ['spatial_resample', 'temporal_resample', 
+                            'select_middle', 'znorm']. Set to None to use default.
+                            Available steps:
+                            - 'spatial_resample': spatial resampling to target_voxel_size
+                            - 'temporal_resample': temporal resampling based on TR
+                            - 'select_middle': center-crop to 96x96x96 spatial dims
+                            - 'znorm': z-score normalization
+        target_voxel_size: tuple of (x, y, z) voxel sizes for spatial resampling.
+                          Default (2, 2, 1.5).
     """
-    data = img.get_fdata(dtype=np.float32)
-    header = img.header
+
+    # Default preprocessing pipeline (current behavior)
+    if preprocessing_steps is None:
+        preprocessing_steps = ['spatial_resample', 'temporal_resample', 'select_middle', 'znorm']
+    
+    current_img = img
 
     if verbose:
-        print(f"  voxel size: {header.get_zooms()[:3]}  input shape: {data.shape}", end="")
+        data = current_img.get_fdata(dtype=np.float32)
+        print(f"  voxel size: {current_img.header.get_zooms()[:3]}  input shape: {data.shape}", end="")
 
-    data = spatial_resampling(data, header)
+    # Apply preprocessing steps in order. All steps work with nibabel images.
+    for step in preprocessing_steps:
+        if step == 'spatial_resample':
+            current_img = spatial_resampling(current_img, target_voxel_size=target_voxel_size)
+            if verbose:
+                data = current_img.get_fdata(dtype=np.float32)
+                print(f"\n  Spatial resample (voxel size: {target_voxel_size}) → {data.shape}", end="")
+        
+        elif step == 'temporal_resample':
+            data = current_img.get_fdata(dtype=np.float32)
+            if temporal_sampling == 'tr_based':
+                # By setting target time resolution to 0.8 we go from 120 to 20 timestamps
+                current_img = temporal_resampling(current_img,
+                                                target_time_resolution=0.8, seq_len=target_t)
+                if verbose:
+                    print(f"\n  Temporal resample (TR-based, seq_len={target_t}) → {current_img.get_fdata(dtype=np.float32).shape}", end="")
+            elif temporal_sampling == 'downsample':
+                indices = np.linspace(0, data.shape[3] - 1, target_t).round().astype(int)
+                resampled_data = data[:, :, :, indices]
+                current_img = nib.Nifti1Image(resampled_data, affine=current_img.affine)
+                if verbose:
+                    print(f"\n  Temporal downsample ({target_t} frames) → {resampled_data.shape}", end="")
+            elif temporal_sampling == 'center_crop':
+                t = data.shape[3]
+                start = (t - target_t) // 2
+                cropped_data = data[:, :, :, start:start + target_t]
+                current_img = nib.Nifti1Image(cropped_data, affine=current_img.affine)
+                if verbose:
+                    print(f"\n  Temporal center-crop ({target_t} frames) → {cropped_data.shape}", end="")
+            else:
+                raise ValueError(f"Unknown temporal_sampling: {temporal_sampling}")
+        
+        elif step == 'select_middle':
+            current_img = select_middle_96(current_img)
+            if verbose:
+                data = current_img.get_fdata(dtype=np.float32)
+                print(f"\n  Select middle 96x96x96 → {data.shape}", end="")
+        
+        elif step == 'znorm':
+            # z-score normalization (official NeuroSTORM approach)
+            data = current_img.get_fdata(dtype=np.float32)
+            background = (data == 0)
+            brain_vals = data[~background]
+            assert brain_vals.size > 0, "No non-background voxels found."
+            mu, sigma = brain_vals.mean(), brain_vals.std() + 1e-8
+            data_norm = (data - mu) / sigma
+            data_norm[background] = data_norm[~background].min()
+            current_img = nib.Nifti1Image(data_norm, affine=current_img.affine)
+            if verbose:
+                print(f"\n  Z-norm (μ={mu:.1f}, σ={sigma:.1f}) → {data_norm.shape}", end="")
+        
+        else:
+            raise ValueError(f"Unknown preprocessing step: {step}")
 
-    if temporal_sampling == 'tr_based':
-        data = temporal_resampling(data, header,
-                                   target_time_resolution=0.8, seq_len=target_t)
-    elif temporal_sampling == 'downsample':
-        indices = np.linspace(0, data.shape[3] - 1, target_t).round().astype(int)
-        data = data[:, :, :, indices]
-    elif temporal_sampling == 'center_crop':
-        t = data.shape[3]
-        start = (t - target_t) // 2
-        data = data[:, :, :, start:start + target_t]
-    else:
-        raise ValueError(f"Unknown temporal_sampling: {temporal_sampling}")
-
-    data = select_middle_96(data)
-
-    if data.shape[:3] != (96, 96, 96):
+    # Extract final data and validate
+    final_data = current_img.get_fdata(dtype=np.float32)
+    
+    if final_data.shape[:3] != (96, 96, 96):
         raise RuntimeError(
-            f"Spatial dims {data.shape[:3]} != (96,96,96). "
-            "Adjust target_voxel_size in spatial_resampling."
+            f"Spatial dims {final_data.shape[:3]} != (96,96,96). "
+            "Check your preprocessing_steps configuration."
         )
-    if data.shape[3] != target_t:
-        raise RuntimeError(f"Temporal dim {data.shape[3]} != {target_t}")
-
-    # z-score normalization (official NeuroSTORM approach)
-    background = (data == 0)
-    brain_vals = data[~background]
-    assert brain_vals.size > 0, "No non-background voxels found."
-    mu, sigma = brain_vals.mean(), brain_vals.std() + 1e-8
-    data_norm = (data - mu) / sigma
-    data_norm[background] = data_norm[~background].min()
+    if final_data.shape[3] != target_t:
+        raise RuntimeError(f"Temporal dim {final_data.shape[3]} != {target_t}")
 
     if verbose:
-        print(f"  → {data.shape}  z-norm μ={mu:.1f} σ={sigma:.1f}")
+        print(f"  → {final_data.shape}")
 
-    return torch.tensor(data_norm, dtype=torch.float32)
+    return torch.tensor(final_data, dtype=torch.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -162,11 +270,17 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
     """
 
     if fc_path:
-        # Load FR data and keeping only with the same indexes. We can go with
-        # default values --- we just want the indexes
-        data_control = pd.read_csv(f'{fc_path}/Control_Mar_26_25_tabular.csv', index_col=0).astype(np.float32)
-        data_headache = pd.read_csv(f'{fc_path}/Headache_Mar_26_25_tabular.csv', index_col=0).astype(np.float32)
-        valid_indexes = data_control.index.tolist() + data_headache.index.tolist()
+        # Load functional connectivity CSV files and extract sample IDs
+        # This ensures we only use samples that have valid FC data
+        # When using FC data, we don't need strict shape checking
+        fc_files = sorted(glob.glob(os.path.join(fc_path, '*.csv')))
+        valid_indexes = []
+        for fc_file in fc_files:
+            filename = os.path.basename(fc_file)
+            # Extract sample ID from filename (e.g., {sid_demo}.csv)
+            sample_id = filename.replace('.csv', '')
+            valid_indexes.append(sample_id)
+        require_shape = None  # Disable strict shape checking when using FC data
 
     demographics = pd.read_csv(
         demographics_csv,
@@ -292,6 +406,13 @@ def extract_gap_embeddings(model, items, device='cpu', target_t=20,
     """
     Extract Global Average Pooling embeddings from the NeuroSTORM backbone.
 
+    Args:
+        model: NeuroSTORM model
+        items: list of fMRI items to process
+        device: torch device
+        target_t: target number of temporal frames
+        temporal_sampling: 'tr_based' | 'downsample' | 'center_crop'
+
     Returns
     -------
     embeddings : np.ndarray  shape (N_success, 288)
@@ -299,11 +420,17 @@ def extract_gap_embeddings(model, items, device='cpu', target_t=20,
     """
     embeddings, valid_indices = [], []
 
+    # Use default preprocessing pipeline
+    preprocessing_steps = None  # Use default
+    target_voxel_size = (2.2, 2.2, 1.5)
+
     for i, item in enumerate(items):
         try:
             tensor = (preprocess_fmri(item['img'],
                                       target_t=target_t,
-                                      temporal_sampling=temporal_sampling)
+                                      temporal_sampling=temporal_sampling,
+                                      preprocessing_steps=preprocessing_steps,
+                                      target_voxel_size=target_voxel_size)
                       .unsqueeze(0).unsqueeze(0).to(device))
 
             with torch.no_grad():
