@@ -97,6 +97,13 @@ def run_experiment(args):
     print(f"Y stats — mean: {np.mean(y):.2f}  std: {np.std(y):.2f}  "
           f"min: {np.min(y):.2f}  max: {np.max(y):.2f}")
 
+    # Normalize y target if enabled
+    y_scaler = None
+    if args.label_scaling:
+        y_scaler = StandardScaler()
+        y = y_scaler.fit_transform(y.reshape(-1, 1)).ravel()
+        print(f"Y normalized — mean: {np.mean(y):.6f}  std: {np.std(y):.6f}")
+
     original_indices = np.arange(len(y))
 
     ################################
@@ -178,15 +185,26 @@ def run_experiment(args):
 
                 # Train metrics
                 y_train_pred = pipe.predict(X_train)
+                y_train_pred_train = y_train_pred
+                y_train_train = y_train
+                if args.label_scaling:
+                    y_train_pred_train = y_scaler.inverse_transform(y_train_pred.reshape(-1, 1)).ravel()
+                    y_train_train = y_scaler.inverse_transform(y_train.reshape(-1, 1)).ravel()
                 for metric_name, metric_func in metrics_to_compute:
-                    res = metric_func(y_train, y_train_pred)
+                    res = metric_func(y_train_train, y_train_pred_train)
                     reg_metrics_data.append(
                         ['all features', model_name, seed, i,
                          f"{metric_name}_train", res]
                     )
 
-                one_out_predict[test_idx] = pipe.predict(X_test)
-                one_out_target[test_idx] = y_test
+                y_pred_normalized = pipe.predict(X_test)
+                y_pred_final = y_pred_normalized
+                y_test_final = y_test
+                if args.label_scaling:
+                    y_pred_final = y_scaler.inverse_transform(y_pred_normalized.reshape(-1, 1)).ravel()
+                    y_test_final = y_scaler.inverse_transform(y_test.reshape(-1, 1)).ravel()
+                one_out_predict[test_idx] = y_pred_final
+                one_out_target[test_idx] = y_test_final
 
             model_results[model_name].append({
                 "conf": 'all features',
@@ -266,5 +284,7 @@ if __name__ == "__main__":
                         help='Number of bootstrap LOO repetitions (default: 100)')
     parser.add_argument('--ml_methods', type=str, nargs='+', default=None,
                         help='Specific ML methods to use (default: all from ml_methods.Regressors)')
+    parser.add_argument('--label_scaling', action='store_true', default=False,
+                        help='Normalize regression target with StandardScaler (default: True)')
 
     run_experiment(parser.parse_args())

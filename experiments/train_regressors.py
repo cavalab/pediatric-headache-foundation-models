@@ -33,7 +33,10 @@ def run_experiment(args):
     X, y, cohort, labels = load_data_regression_task(
         target_feature=args.target, 
         seed=args.seed, 
-        data_dir=args.data_dir, 
+        data_dir=args.data_dir,
+        fc_data_dir=args.fc_data_dir,
+        demographics_csv=args.demographics_csv,
+        scores_csv=args.scores_csv,
         normalize=args.normalize, 
         flattened=True, 
         split=False
@@ -187,6 +190,12 @@ if __name__ == "__main__":
                         help='Target feature for regression (required)')
     parser.add_argument('--data_dir', type=str, default='../data/',
                         help='Directory containing data files (default: ../data/)')
+    parser.add_argument('--fc_data_dir', type=str, default='../data/Resting_FMRI/functional_connectivity',
+                        help='Directory containing functional connectivity CSV files (default: ../data/Resting_FMRI/functional_connectivity)')
+    parser.add_argument('--demographics_csv', type=str, default='../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv',
+                        help='Path to demographics CSV file (default: ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv)')
+    parser.add_argument('--scores_csv', type=str, default='../data/CSI_HIT6.xlsx',
+                        help='Path to scores Excel file (default: ../data/CSI_HIT6.xlsx)')
     parser.add_argument('--normalize', action='store_true',
                         help='Normalize the data (default: False)')
     parser.add_argument('--seed', type=int, default=42,

@@ -96,7 +96,9 @@ def explain_classifier(args):
     print("Methods to use:", MLs_to_use)
 
     # Load data - no need to shuffle
-    X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir, 
+    X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
+        fc_data_dir=args.fc_data_dir, demographics_csv=args.demographics_csv,
+        scores_csv=args.scores_csv,
         normalize=args.normalize, flattened=True, split=False)
 
     print("Final df size", X.shape, y.shape)
@@ -159,6 +161,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Explain ML classifiers using SHAP')
     parser.add_argument('--data_dir', type=str, default='../data/',
                         help='Directory containing data files (default: ../data/)')
+    parser.add_argument('--fc_data_dir', type=str, default='../data/Resting_FMRI/functional_connectivity',
+                        help='Directory containing functional connectivity CSV files')
+    parser.add_argument('--demographics_csv', type=str, default='../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv',
+                        help='Path to demographics CSV file')
+    parser.add_argument('--scores_csv', type=str, default='../data/CSI_HIT6.xlsx',
+                        help='Path to scores XLSX file')
     parser.add_argument('--seed', type=int, default=42,
                         help='Random seed for reproducibility (default: 42)')
     parser.add_argument('--bootstrap_reps', type=int, default=1000,

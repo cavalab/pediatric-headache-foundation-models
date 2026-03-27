@@ -10,7 +10,7 @@
 # Note: --ml_methods is omitted to use all methods from ml_methods.MLs
 
 RESULTS_DIR="../results/"
-BOOTSTRAP_REPS=100
+BOOTSTRAP_REPS=30
 
 ################################
 # CLASSIFICATION EXPERIMENTS
@@ -18,50 +18,58 @@ BOOTSTRAP_REPS=100
 # echo "Running classification experiments..."
 # python train_classifiers.py \
 #     --data_dir ../data/ \
+#     --fc_data_dir ../data/Resting_FMRI/functional_connectivity \
+#     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
+#     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --seed 14724 \
 #     --rdir $RESULTS_DIR \
 #     --normalize \
 #     --bootstrap_reps $BOOTSTRAP_REPS
 
-################################
-# EXPLAINABILITY EXPERIMENTS
-################################
+# # ################################
+# # # EXPLAINABILITY EXPERIMENTS
+# # ################################
 # echo "Running explainability experiments..."
-# python explain_classifier.py \
-#     --data_dir ../data/ \
-#     --seed 14724 \
-#     --bootstrap_reps $BOOTSTRAP_REPS \
-#     --normalize \
-#     --max_features 15 \
-#     --model_to_save GradientBoostingClassifier \
-#     --rdir $RESULTS_DIR
+python explain_classifier.py \
+    --data_dir ../data/ \
+    --fc_data_dir ../data/Resting_FMRI/functional_connectivity \
+    --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
+    --scores_csv ../data/CSI_HIT6.xlsx \
+    --seed 14724 \
+    --bootstrap_reps $BOOTSTRAP_REPS \
+    --normalize \
+    --max_features 15 \
+    --model_to_save GradientBoostingClassifier \
+    --rdir $RESULTS_DIR
 
-################################
-# REGRESSION EXPERIMENTS
-################################
-echo "Running regression experiments..."
+# ################################
+# # REGRESSION EXPERIMENTS
+# ################################
+# # echo "Running regression experiments..."
 
-# Regression with hit6_total as target
+# # # Regression with hit6_total as target
 echo "Training regressors for hit6_total..."
 python train_regressors.py \
     --target hit6_total \
     --data_dir ../data/ \
+    --fc_data_dir ../data/Resting_FMRI/functional_connectivity \
+    --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
+    --scores_csv ../data/CSI_HIT6.xlsx \
     --seed 14724 \
     --rdir $RESULTS_DIR \
     --normalize \
     --bootstrap_reps $BOOTSTRAP_REPS
 
-# Regression with csi_total as target
+# # # Regression with csi_total as target
 echo "Training regressors for csi_total..."
 python train_regressors.py \
     --target csi_total \
     --data_dir ../data/ \
-    --seed 14724 \
-    --rdir $RESULTS_DIR \
-    --normalize \
-    --bootstrap_reps $BOOTSTRAP_REPS
+    --fc_data_dir ../data/Resting_FMRI/functional_connectivity \
+    --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
+    --scores_csv ../data/CSI_HIT6.xlsx \
 
-# Regression with age as target
+# # # Regression with age as target
 echo "Training regressors for age..."
 python train_regressors.py \
     --target age \
@@ -86,11 +94,11 @@ python train_regressors.py \
 EMBS_CACHE="../results/foundational_embeddings.npy"
 
 # # Foundational classification (headache vs control)
-echo "Running foundational classification experiment..."
+# echo "Running foundational classification experiment..."
 # python train_foundational_classifiers.py \
-#     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
+#     --fmri_dir ../data/Resting_FMRI/preprocessed \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data \
+#     --fc_path ../data/Resting_FMRI/functional_connectivity \
 #     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
@@ -102,42 +110,45 @@ echo "Running foundational classification experiment..."
 # echo "Running foundational regression for age..."
 # python train_foundational_regressors.py \
 #     --target age \
-#     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
+#     --fmri_dir ../data/Resting_FMRI/preprocessed \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data \
+#     --fc_path ../data/Resting_FMRI/functional_connectivity \
 #     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
 #     --seed 14724 \
 #     --rdir $RESULTS_DIR \
 #     --bootstrap_reps $BOOTSTRAP_REPS
+#     # --label_scaling
 
-# # Foundational regression - hit6_total
+# # # Foundational regression - hit6_total
 # echo "Running foundational regression for hit6_total..."
 # python train_foundational_regressors.py \
 #     --target hit6_total \
-#     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
+#     --fmri_dir ../data/Resting_FMRI/preprocessed \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data \
+#     --fc_path ../data/Resting_FMRI/functional_connectivity \
 #     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
 #     --seed 14724 \
 #     --rdir $RESULTS_DIR \
-#     --bootstrap_reps $BOOTSTRAP_REPS
+#     --bootstrap_reps $BOOTSTRAP_REPS 
+#     # --label_scaling
 
-# # Foundational regression - csi_total
+# # # Foundational regression - csi_total
 # echo "Running foundational regression for csi_total..."
 # python train_foundational_regressors.py \
 #     --target csi_total \
-#     --fmri_dir ../data/Resting_FMRI/extracted_02_20_2026 \
+#     --fmri_dir ../data/Resting_FMRI/preprocessed \
 #     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data \
+#     --fc_path ../data/Resting_FMRI/functional_connectivity \
 #     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --neurostorm_path ../third-party/NeuroSTORM_git \
 #     --embeddings_cache $EMBS_CACHE \
 #     --seed 14724 \
 #     --rdir $RESULTS_DIR \
-#     --bootstrap_reps $BOOTSTRAP_REPS
+#     --bootstrap_reps $BOOTSTRAP_REPS 
+#     # --label_scaling
 
 echo "All experiments completed!"
