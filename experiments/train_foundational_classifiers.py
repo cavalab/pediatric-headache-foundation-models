@@ -29,7 +29,7 @@ from sklearn.metrics import (
 )
 
 import ml_methods
-from utils import estimate_model_size, sensitivity, specificity
+from utils import estimate_model_size, sensitivity, specificity, ppv
 from foundational_utils import (
     load_fmri_items,
     load_neurostorm_model,
@@ -153,7 +153,7 @@ def run_experiment(args):
                     # Train metrics
                     for m in [balanced_accuracy_score, accuracy_score,
                               precision_score, average_precision_score,
-                              f1_score, roc_auc_score, sensitivity, specificity]:
+                              f1_score, roc_auc_score, sensitivity, specificity, ppv]:
                         res = pd.NA
                         if m in [precision_score, f1_score]:
                             res = m(y_train, pipe.predict(X_train), average="micro")
@@ -187,7 +187,7 @@ def run_experiment(args):
                 for m in [balanced_accuracy_score, accuracy_score,
                           precision_score, average_precision_score,
                           f1_score, roc_auc_score, confusion_matrix,
-                          sensitivity, specificity]:
+                          sensitivity, specificity, ppv]:
                     res = pd.NA
                     if m in [precision_score, f1_score]:
                         res = m(one_out_target, one_out_predict, average="micro")

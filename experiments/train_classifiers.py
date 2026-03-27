@@ -15,7 +15,7 @@ from sklearn.metrics import (
 
 # Custom module imports
 import ml_methods
-from utils import cohorts_as_dataframe, estimate_model_size, sensitivity, specificity
+from utils import cohorts_as_dataframe, estimate_model_size, sensitivity, specificity, ppv
 
 
 def run_experiment(args):
@@ -25,8 +25,9 @@ def run_experiment(args):
     ################################
     # seed argument is used only if split=True. We are not doing this here,
     # we actually want to load all data and do a leave-one-out experiment.
-    X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir, 
-        normalize=args.normalize, flattened=True, split=False)
+    X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
+        fc_data_dir=args.fc_data_dir, demographics_csv=args.demographics_csv,
+        scores_csv=args.scores_csv, normalize=args.normalize, flattened=True, split=False)
 
     # Store original indices and cohort for later retrieval in original order
     original_indices = np.arange(len(y))
@@ -90,7 +91,7 @@ def run_experiment(args):
                     # Evaluating on train
                     for m in [balanced_accuracy_score, accuracy_score,
                             precision_score, average_precision_score,
-                            f1_score, roc_auc_score, sensitivity, specificity]:
+                            f1_score, roc_auc_score, sensitivity, specificity, ppv]:
 
                         res = pd.NA
                         if m in [precision_score, f1_score]:
@@ -133,7 +134,7 @@ def run_experiment(args):
                 for m in [balanced_accuracy_score, accuracy_score,
                           precision_score, average_precision_score,
                           f1_score, roc_auc_score, confusion_matrix,
-                          sensitivity, specificity]:
+                          sensitivity, specificity, ppv]:
 
                     res = pd.NA
                     if m in [precision_score, f1_score]:
@@ -182,6 +183,12 @@ if __name__ == "__main__":
     
     parser.add_argument('--data_dir', type=str, default='../data/',
                         help='Directory containing data files (default: ../data/)')
+    parser.add_argument('--fc_data_dir', type=str, default='../data/Resting_FMRI/functional_connectivity',
+                        help='Directory containing functional connectivity CSV files (default: ../data/Resting_FMRI/functional_connectivity)')
+    parser.add_argument('--demographics_csv', type=str, default='../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv',
+                        help='Path to demographics CSV file (default: ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv)')
+    parser.add_argument('--scores_csv', type=str, default='../data/CSI_HIT6.xlsx',
+                        help='Path to scores Excel file (default: ../data/CSI_HIT6.xlsx)')
     parser.add_argument('--normalize', action='store_true',
                         help='Normalize the data (default: False)')
     parser.add_argument('--seed', type=int, default=42,
