@@ -23,7 +23,6 @@ BOOTSTRAP_REPS=30
 #     --scores_csv ../data/CSI_HIT6.xlsx \
 #     --seed 14724 \
 #     --rdir $RESULTS_DIR \
-#     --normalize \
 #     --bootstrap_reps $BOOTSTRAP_REPS
 
 # # ################################
@@ -37,7 +36,6 @@ python explain_classifier.py \
     --scores_csv ../data/CSI_HIT6.xlsx \
     --seed 14724 \
     --bootstrap_reps $BOOTSTRAP_REPS \
-    --normalize \
     --max_features 15 \
     --model_to_save GradientBoostingClassifier \
     --rdir $RESULTS_DIR
@@ -57,7 +55,6 @@ python train_regressors.py \
     --scores_csv ../data/CSI_HIT6.xlsx \
     --seed 14724 \
     --rdir $RESULTS_DIR \
-    --normalize \
     --bootstrap_reps $BOOTSTRAP_REPS
 
 # # # Regression with csi_total as target
@@ -76,79 +73,4 @@ python train_regressors.py \
     --data_dir ../data/ \
     --seed 14724 \
     --rdir $RESULTS_DIR \
-    --normalize \
     --bootstrap_reps $BOOTSTRAP_REPS
-
-################################
-# FOUNDATIONAL MODEL EXPERIMENTS
-# OBS: it needs the neurostorm environment
-# (NeuroSTORM backbone GAP embeddings)
-# Results saved to: $RESULTS_DIR/foundational_classifiers/
-#                   $RESULTS_DIR/foundational_regressors_{target}/
-#
-# Set --embeddings_cache to reuse pre-computed embeddings across runs.
-# Example:
-#   EMBS_CACHE="../results/foundational_embeddings.npy"
-################################
-
-EMBS_CACHE="../results/foundational_embeddings.npy"
-
-# # Foundational classification (headache vs control)
-# echo "Running foundational classification experiment..."
-# python train_foundational_classifiers.py \
-#     --fmri_dir ../data/Resting_FMRI/preprocessed \
-#     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data/Resting_FMRI/functional_connectivity \
-#     --scores_csv ../data/CSI_HIT6.xlsx \
-#     --neurostorm_path ../third-party/NeuroSTORM_git \
-#     --embeddings_cache $EMBS_CACHE \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --bootstrap_reps $BOOTSTRAP_REPS
-
-# # Foundational regression - age
-# echo "Running foundational regression for age..."
-# python train_foundational_regressors.py \
-#     --target age \
-#     --fmri_dir ../data/Resting_FMRI/preprocessed \
-#     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data/Resting_FMRI/functional_connectivity \
-#     --scores_csv ../data/CSI_HIT6.xlsx \
-#     --neurostorm_path ../third-party/NeuroSTORM_git \
-#     --embeddings_cache $EMBS_CACHE \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --bootstrap_reps $BOOTSTRAP_REPS
-#     # --label_scaling
-
-# # # Foundational regression - hit6_total
-# echo "Running foundational regression for hit6_total..."
-# python train_foundational_regressors.py \
-#     --target hit6_total \
-#     --fmri_dir ../data/Resting_FMRI/preprocessed \
-#     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data/Resting_FMRI/functional_connectivity \
-#     --scores_csv ../data/CSI_HIT6.xlsx \
-#     --neurostorm_path ../third-party/NeuroSTORM_git \
-#     --embeddings_cache $EMBS_CACHE \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --bootstrap_reps $BOOTSTRAP_REPS 
-#     # --label_scaling
-
-# # # Foundational regression - csi_total
-# echo "Running foundational regression for csi_total..."
-# python train_foundational_regressors.py \
-#     --target csi_total \
-#     --fmri_dir ../data/Resting_FMRI/preprocessed \
-#     --demographics_csv ../data/PediatricChronicHead-Demographics_DATA_2026-03-05_1508.csv \
-#     --fc_path ../data/Resting_FMRI/functional_connectivity \
-#     --scores_csv ../data/CSI_HIT6.xlsx \
-#     --neurostorm_path ../third-party/NeuroSTORM_git \
-#     --embeddings_cache $EMBS_CACHE \
-#     --seed 14724 \
-#     --rdir $RESULTS_DIR \
-#     --bootstrap_reps $BOOTSTRAP_REPS 
-#     # --label_scaling
-
-echo "All experiments completed!"

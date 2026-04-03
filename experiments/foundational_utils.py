@@ -292,7 +292,7 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
         usecols=['sid_demo', 'hit6_total', 'csi_total']
     ).set_index('sid_demo')
 
-    files = sorted(glob.glob(os.path.join(fmri_dir, '*.nii*')))
+    files = sorted(glob.glob(os.path.join(fmri_dir, '*.nii*'))) # can be either .nii or .nii.gz
     items = []
     for p in files:
         try:
