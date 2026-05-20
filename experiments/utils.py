@@ -73,9 +73,22 @@ def read_data(dataset, random_state, data_dir, *,
         raise e
 
 
+def _strip_extensions(filename):
+    """
+    Strip known file extensions (.nii, .nii.gz, .csv) from filename.
+    Returns the base name (e.g., PEDML_001A from PEDML_001A.nii.gz).
+    """
+    # Remove all known extensions in sequence
+    name = filename
+    for ext in ['.csv', '.nii.gz', '.nii']:
+        if name.endswith(ext):
+            name = name[:-len(ext)]
+            break
+    return name
+
+
 def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
-                                   normalize=False, flattened=True, split=True,
-                                   random_state=42):
+                                   normalize=False, flattened=True, visit='A'):
     """
     Load functional connectivity matrices from CSV files with associated demographics and scores.
     
@@ -94,23 +107,22 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
         Whether to normalize data using MinMaxScaler
     flattened : bool
         Whether to return flattened vectors or reshaped as (N, 1, 48, 48)
-    split : bool
-        Whether to split data into train/test or return all data
-    random_state : int
-        Random seed for train/test split
+    visit : str, default='A'
+        Visit filter: 'A' for first visit only, 'B' for second visit only, 
+        'AB' for both visits, 'AorB' for A if available else B per patient,
+        'BorA' for B if available else A per patient
         
     Returns
     -------
-    X_train : np.ndarray
-        Training connectivity data
-    X_test : np.ndarray or None
-        Test connectivity data (None if split=False)
-    cohort_train : np.ndarray
-        Training cohort labels (0=control, 1=headache)
-    cohort_test : np.ndarray or None
-        Test cohort labels (None if split=False)
-    scaler : sklearn.preprocessing.MinMaxScaler or None
-        The fitted scaler used for normalization
+    items : list of dict
+        List of dictionaries with keys:
+        - 'pid': Patient ID (base ID without visit suffix)
+        - 'sample_id': Full sample ID (with visit suffix A/B)
+        - 'connectivity': Connectivity matrix (flattened or reshaped based on flattened param)
+        - 'cohort': 'control' or 'headache' (None if not in demographics)
+        - 'age': Age from demographics (None if not found)
+        - 'hit6_total': HIT6 score (None if not found)
+        - 'csi_total': CSI score (None if not found)
     """
     
     # Load demographics and scores
@@ -130,31 +142,76 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
     if not csv_files:
         raise FileNotFoundError(f"No CSV files found in {fc_data_dir}")
     
-    # Load connectivity matrices and extract sample IDs
-    connectivity_data = []
-    cohort_labels = []
-    ages = []
+    # For 'AorB' mode, group files by patient and select A if available, else B
+    if visit == 'AorB':
+        from collections import defaultdict
+        patient_files = defaultdict(lambda: {'A': None, 'B': None})
+        for csv_file in csv_files:
+            filename = os.path.basename(csv_file)
+            base_name = _strip_extensions(filename)
+            if base_name and base_name[-1] in ['A', 'B']:
+                visit_suffix = base_name[-1]
+                patient_id = base_name[:-1]  # Remove visit suffix to get base patient ID
+                patient_files[patient_id][visit_suffix] = csv_file
+        
+        # Select files: prefer A if available, else B
+        csv_files = []
+        for patient_id in sorted(patient_files.keys()):
+            if patient_files[patient_id]['A'] is not None:
+                csv_files.append(patient_files[patient_id]['A'])
+            elif patient_files[patient_id]['B'] is not None:
+                csv_files.append(patient_files[patient_id]['B'])
     
+    # For 'BorA' mode, group files by patient and select B if available, else A
+    elif visit == 'BorA':
+        from collections import defaultdict
+        patient_files = defaultdict(lambda: {'A': None, 'B': None})
+        for csv_file in csv_files:
+            filename = os.path.basename(csv_file)
+            base_name = _strip_extensions(filename)
+            if base_name and base_name[-1] in ['A', 'B']:
+                visit_suffix = base_name[-1]
+                patient_id = base_name[:-1]  # Remove visit suffix to get base patient ID
+                patient_files[patient_id][visit_suffix] = csv_file
+        
+        # Select files: prefer B if available, else A
+        csv_files = []
+        for patient_id in sorted(patient_files.keys()):
+            if patient_files[patient_id]['B'] is not None:
+                csv_files.append(patient_files[patient_id]['B'])
+            elif patient_files[patient_id]['A'] is not None:
+                csv_files.append(patient_files[patient_id]['A'])
+    
+    # Load connectivity matrices and build items list
+    items = []
+    scaler = None
+    connectivity_data = []
+    sample_ids_list = []
+    
+    # First pass: collect all connectivity data for normalization
     for csv_file in csv_files:
         try:
-            # Extract sample ID from filename (assumes format: {sid_demo}.csv or {sid_demo}.nii.csv)
             filename = os.path.basename(csv_file)
-            # Remove .csv and any remaining extensions
-            sample_id = filename.replace('.csv', '')
+            
+            # Filter by visit suffix (A or B in filename)
+            if visit not in ['AB', 'AorB', 'BorA']:
+                base_name = _strip_extensions(filename)
+                if base_name and base_name[-1] in ['A', 'B']:
+                    if base_name[-1] != visit:
+                        continue  # Skip if visit doesn't match
+            
+            # Remove extensions to get sample ID
+            sample_id = _strip_extensions(filename)
             
             # Only include samples that have demographic information
             if sample_id not in demographics.index:
                 print(f"WARNING: {sample_id} not found in demographics, skipping")
                 continue
             
-            # Load and flatten the connectivity matrix
-            matrix = pd.read_csv(csv_file, header=None).to_numpy()
+            # Load the connectivity matrix
+            matrix = pd.read_csv(csv_file, header=None).to_numpy().astype(np.float32)
             connectivity_data.append(matrix.flatten())
-            
-            # Get cohort information (0=control, 1=headache)
-            cohort_code = demographics.loc[sample_id, 'cohort']
-            cohort_labels.append(0 if cohort_code == 5 else 1)
-            ages.append(demographics.loc[sample_id, 'age'])
+            sample_ids_list.append(sample_id)
             
         except Exception as e:
             print(f"ERROR: Failed to load {csv_file}: {e}")
@@ -164,21 +221,6 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
         raise ValueError("No valid connectivity matrices were loaded")
     
     X = np.array(connectivity_data).astype(np.float32)
-    cohort = np.array(cohort_labels, dtype=np.int32)
-    ages = np.array(ages, dtype=np.float32)
-    
-    X_train, X_test = None, None
-    cohort_train, cohort_test = None, None
-    scaler = None
-    
-    if split:
-        indices = np.arange(len(X))
-        train_idx, test_idx = train_test_split(indices, random_state=random_state)
-        X_train, X_test = X[train_idx], X[test_idx]
-        cohort_train, cohort_test = cohort[train_idx], cohort[test_idx]
-    else:
-        X_train = X
-        cohort_train = cohort
     
     # Apply normalization if requested
     if isinstance(normalize, preprocessing.MinMaxScaler):
@@ -186,31 +228,58 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
         scaler = normalize
     elif normalize is not False and normalize is not None:
         print(f'Creating new minmax scaler for functional connectivity data')
-        scaler = preprocessing.MinMaxScaler().fit(X_train)
+        scaler = preprocessing.MinMaxScaler().fit(X)
     
     if scaler is not None:
-        X_train = scaler.transform(X_train)
-        if split and X_test is not None:
-            X_test = scaler.transform(X_test)
+        X = scaler.transform(X)
     
-    # Reshape to (channels, width, height) format if not flattened
+    # Reshape if needed
     if not flattened:
-        X_train = X_train.reshape(-1, 1, 48, 48)
-        if split and X_test is not None:
-            X_test = X_test.reshape(-1, 1, 48, 48)
+        X = X.reshape(-1, 1, 48, 48)
     
-    print(f"Loaded {len(connectivity_data)} functional connectivity matrices")
+    # Second pass: build items dictionaries
+    for idx, sample_id in enumerate(sample_ids_list):
+        connectivity = X[idx]
+        
+        # Extract patient ID (remove visit suffix if present)
+        if sample_id and sample_id[-1] in ['A', 'B']:
+            patient_id = sample_id[:-1]
+        else:
+            patient_id = sample_id
+        
+        entry = {
+            'pid': patient_id,
+            'sample_id': sample_id,
+            'connectivity': connectivity,
+            'cohort': None,
+            'age': None,
+            'hit6_total': None,
+            'csi_total': None,
+        }
+        
+        # Add demographic information
+        if sample_id in demographics.index:
+            cohort_code = demographics.loc[sample_id, 'cohort']
+            # cohort 5 = healthy control; all others are headache subtypes
+            entry['cohort'] = 'control' if cohort_code == 5 else 'headache'
+            entry['age'] = demographics.loc[sample_id, 'age']
+        
+        # Add scores
+        for score in ['hit6_total', 'csi_total']:
+            if sample_id in scores.index:
+                entry[score] = scores.loc[sample_id, score]
+        
+        items.append(entry)
     
-    if split:
-        return X_train, X_test, cohort_train, cohort_test, scaler
-    else:
-        return X_train, None, cohort_train, None, scaler
+    print(f"Loaded {len(items)} functional connectivity matrices from {fc_data_dir}")
+    return items
         
         
 
-def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir, 
+def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
                          demographics_csv, scores_csv,
-                         normalize, flattened, split, return_data_scale=False):
+                         normalize, flattened, split, return_data_scale=False, visit='A',
+                         include_age=False):
     """
     Load functional connectivity data for control and headache cohorts.
     
@@ -231,9 +300,13 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
     flattened : bool
         Whether to return flattened vectors
     split : bool
-        Whether to split into train/test
+        Whether to split into train/test (deprecated, ignored)
     return_data_scale : bool
         Whether to return a reference scale dataset
+    visit : str, default='A'
+        Visit filter: 'A' for first visit only, 'B' for second visit only, 
+        'AB' for both visits, 'AorB' for A if available else B per patient,
+        'BorA' for B if available else A per patient
         
     Returns
     -------
@@ -243,15 +316,33 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
         Binary cohort labels (0=control, 1=headache)
     labels : list
         Region labels from HCP atlas
-    Xscale : pd.DataFrame (optional)
-        Scale reference if return_data_scale=True
+    patient_ids : np.ndarray
+        Patient IDs for each sample
     """
     
-    # Load functional connectivity data with cohort information
-    X_train, X_test, cohort_train, cohort_test, scaler = load_functional_connectivity(
+    # Load functional connectivity data as list of items
+    items = load_functional_connectivity(
         fc_data_dir, demographics_csv, scores_csv,
-        normalize=normalize, flattened=flattened, split=split, random_state=seed
+        normalize=normalize, flattened=flattened, visit=visit
     )
+    
+    # Extract arrays from items
+    connectivity_data = []
+    age_data = []
+    cohort_labels = []
+    patient_ids_list = []
+    
+    for item in items:
+        connectivity_data.append(item['connectivity'])
+        age_data.append(item['age'])
+        # Convert cohort string to binary label (0=control, 1=headache)
+        cohort_label = 0 if item['cohort'] == 'control' else 1
+        cohort_labels.append(cohort_label)
+        patient_ids_list.append(item['pid'])
+    
+    X = np.array(connectivity_data)
+    y = np.array(cohort_labels, dtype=np.int32)
+    patient_ids = np.array(patient_ids_list)
     
     # Get HCP labels for feature naming
     dataset_labels = 'HCP'
@@ -263,14 +354,6 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
     labels_abbr = [region_abbreviations[l] for l in labels]
     labels_np = np.array(labels_abbr)
     labels_pairs = [f"{l1} to {l2}" for (l1, l2) in zip(labels_np[tril_indices[0]], labels_np[tril_indices[1]])]
-    
-    # Combine train and test data
-    if split and X_test is not None:
-        X = np.vstack([X_train, X_test])
-        y = np.hstack([cohort_train, cohort_test])
-    else:
-        X = X_train
-        y = cohort_train
     
     print(f"Loaded {len(X)} connectivity matrices")
     print(f"Control: {np.sum(y == 0)}, Headache: {np.sum(y == 1)}")
@@ -288,17 +371,26 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
         
         # Convert to DataFrame with feature names
         X = pd.DataFrame(X, columns=labels_pairs)
+        if include_age:
+            ages = np.array(age_data, dtype=np.float32)
+            if np.any(pd.isna(ages)):
+                raise ValueError("Missing age values found while include_age=True")
+            age_mean = ages.mean()
+            age_std = ages.std()
+            if age_std == 0:
+                raise ValueError("Age standard deviation is zero; cannot z-normalize")
+            X['age'] = (ages - age_mean) / age_std
     else:
         # Reshape to (N, 1, 48, 48)
         X = X.reshape(-1, 1, 48, 48)
     
-    return X, y, labels
+    return X, y, labels, patient_ids
 
 
 
-def load_data_regression_task(*, target_feature, seed, data_dir, fc_data_dir, 
+def load_data_regression_task(*, target_feature, data_dir, fc_data_dir,
                                demographics_csv, scores_csv,
-                               normalize, flattened, split):
+                               normalize, flattened, visit='A', include_age=False):
     """
     Load functional connectivity data for regression task with target feature.
     
@@ -306,8 +398,6 @@ def load_data_regression_task(*, target_feature, seed, data_dir, fc_data_dir,
     ----------
     target_feature : str
         One of 'hit6_total', 'csi_total', or 'age'
-    seed : int
-        Random seed for train/test split
     data_dir : str
         Path to data directory (for labels)
     fc_data_dir : str
@@ -320,8 +410,10 @@ def load_data_regression_task(*, target_feature, seed, data_dir, fc_data_dir,
         Whether to normalize data
     flattened : bool
         Whether to return flattened vectors
-    split : bool
-        Whether to split into train/test
+    visit : str, default='A'
+        Visit filter: 'A' for first visit only, 'B' for second visit only, 
+        'AB' for both visits, 'AorB' for A if available else B per patient,
+        'BorA' for B if available else A per patient
         
     Returns
     -------
@@ -333,16 +425,48 @@ def load_data_regression_task(*, target_feature, seed, data_dir, fc_data_dir,
         Cohort labels (0=control, 1=headache)
     labels : list
         Region labels from HCP atlas
+    patient_ids : np.ndarray
+        Patient IDs for each sample
     """
     
     if target_feature not in ['hit6_total', 'csi_total', 'age']:
         raise ValueError(f"target_feature must be one of 'hit6_total', 'csi_total', or 'age', got {target_feature}")
     
-    # Load functional connectivity data with cohort information
-    X_train, X_test, cohort_train, cohort_test, scaler = load_functional_connectivity(
+    # Load functional connectivity data as list of items
+    items = load_functional_connectivity(
         fc_data_dir, demographics_csv, scores_csv,
-        normalize=normalize, flattened=flattened, split=split, random_state=seed
+        normalize=normalize, flattened=flattened, visit=visit
     )
+    
+    # Filter items to only include those with valid target values
+    valid_items = []
+    for item in items:
+        target_value = item.get(target_feature)
+        if target_value is not None and not pd.isna(target_value):
+            valid_items.append(item)
+    
+    if len(valid_items) == 0:
+        raise ValueError(f"No valid samples found with target feature '{target_feature}'")
+    
+    # Extract data from valid items
+    connectivity_data = []
+    age_data = []
+    target_values = []
+    cohort_labels = []
+    patient_ids_list = []
+    
+    for item in valid_items:
+        connectivity_data.append(item['connectivity'])
+        age_data.append(item['age'])
+        target_values.append(item[target_feature])
+        cohort_label = 0 if item['cohort'] == 'control' else 1
+        cohort_labels.append(cohort_label)
+        patient_ids_list.append(item['pid'])
+    
+    X = np.array(connectivity_data).astype(np.float32)
+    y = np.array(target_values).astype(np.float32)
+    cohort = np.array(cohort_labels, dtype=np.int32)
+    patient_ids = np.array(patient_ids_list)
     
     # Get HCP labels for feature naming
     dataset_labels = 'HCP'
@@ -356,92 +480,29 @@ def load_data_regression_task(*, target_feature, seed, data_dir, fc_data_dir,
     labels_pairs = [f"{l1} to {l2}" for (l1, l2) in zip(labels_np[tril_indices[0]], labels_np[tril_indices[1]])]
     print("created", len(labels_pairs), "features")
     
-    # Load scores and demographics to get regression targets
-    scores = pd.read_excel(
-        scores_csv,
-        usecols=['sid_demo', 'hit6_total', 'csi_total']
-    ).set_index('sid_demo')
-    
-    demographics = pd.read_csv(
-        demographics_csv,
-        usecols=['sid_demo', 'cohort', 'age']
-    ).set_index('sid_demo')
-    
-    # Load connectivity file names to extract sample IDs and get targets
-    csv_files = sorted(glob.glob(os.path.join(fc_data_dir, '*.csv')))
-    
-    sample_targets = []
-    sample_cohorts = []
-    valid_connectivity_data = []
-    
-    for csv_file in csv_files:
-        filename = os.path.basename(csv_file)
-        # Remove .csv and any remaining extensions
-        sample_id = filename.replace('.csv', '')
-        
-        # Check if sample has required data
-        if sample_id not in demographics.index:
-            continue
-        
-        # Get target value
-        target_value = None
-        if target_feature == 'age':
-            target_value = demographics.loc[sample_id, 'age']
-        elif target_feature in ['hit6_total', 'csi_total']:
-            if sample_id in scores.index:
-                target_value = scores.loc[sample_id, target_feature]
-        
-        # Skip samples missing target value
-        if pd.isna(target_value):
-            continue
-        
-        # Load connectivity matrix
-        try:
-            matrix = pd.read_csv(csv_file, header=None).to_numpy()
-            if flattened:
-                # Extract lower triangular part (without diagonal)
-                tril_data = matrix[tril_indices]
-                valid_connectivity_data.append(tril_data)
-            else:
-                # Keep full matrix flattened for reshaping later
-                valid_connectivity_data.append(matrix.flatten())
-            sample_targets.append(target_value)
-            
-            # Get cohort (0=control, 1=headache)
-            cohort_code = demographics.loc[sample_id, 'cohort']
-            sample_cohorts.append(0 if cohort_code == 5 else 1)
-        except Exception as e:
-            print(f"ERROR: Failed to load {csv_file}: {e}")
-            continue
-    
-    if len(valid_connectivity_data) == 0:
-        raise ValueError(f"No valid samples found with target feature '{target_feature}'")
-    
-    X = np.array(valid_connectivity_data).astype(np.float32)
-    y = np.array(sample_targets).astype(np.float32)
-    cohort = np.array(sample_cohorts, dtype=np.int32)
-    
-    # Apply normalization if requested
-    if isinstance(normalize, preprocessing.MinMaxScaler):
-        print(f'Using pre-fitted minmax scaler to normalize connectivity data')
-        X = normalize.transform(X)
-    elif normalize is not False and normalize is not None:
-        print(f'Creating new minmax scaler for connectivity data')
-        scaler = preprocessing.MinMaxScaler().fit(X)
-        X = scaler.transform(X)
-    
     print(f"Total samples with {target_feature}: {len(X)}")
     print(f"Control: {np.sum(cohort == 0)}, Headache: {np.sum(cohort == 1)}")
     
     # Format output based on flattened flag
     if flattened:
-        # X is already lower triangular
+        # X contains lower triangular parts already
         X = pd.DataFrame(data=X, columns=labels_pairs)
+        if include_age:
+            if target_feature == 'age':
+                raise ValueError("Cannot use age as input feature when target_feature is 'age'")
+            ages = np.array(age_data, dtype=np.float32)
+            if np.any(pd.isna(ages)):
+                raise ValueError("Missing age values found while include_age=True")
+            age_mean = ages.mean()
+            age_std = ages.std()
+            if age_std == 0:
+                raise ValueError("Age standard deviation is zero; cannot z-normalize")
+            X['age'] = (ages - age_mean) / age_std
     else:
         # Reshape to (N, 1, 48, 48)
         X = X.reshape(-1, 1, 48, 48)
     
-    return X, y, cohort, labels
+    return X, y, cohort, labels, patient_ids
 
 
 def count_sklearn_tree_leaves(tree):

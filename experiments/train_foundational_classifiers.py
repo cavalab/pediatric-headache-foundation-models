@@ -14,27 +14,19 @@ Results are saved to:
 import argparse
 import os
 import pickle
-import warnings
 
 import numpy as np
-import pandas as pd
-from tqdm import tqdm
-
-from sklearn.model_selection import LeaveOneOut
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import (
-    balanced_accuracy_score, accuracy_score, precision_score, f1_score,
-    average_precision_score, roc_auc_score, confusion_matrix,
-)
 
 import ml_methods
-from utils import estimate_model_size, sensitivity, specificity, ppv
+from sklearn.multiclass import OneVsRestClassifier, OneVsOneClassifier
+from neurostorm_head_ml import NeuroStormClfHeadClassifier
 from foundational_utils import (
     load_fmri_items,
     load_neurostorm_model,
     extract_gap_embeddings,
+    parse_voxel_size
 )
+from evaluate_model import leave_one_out_by_patient
 
 
 def run_experiment(args):
@@ -60,12 +52,14 @@ def run_experiment(args):
             demographics_csv=args.demographics_csv,
             fc_path=args.fc_path,
             scores_csv=args.scores_csv,
+            visit=args.visit,
         )
         print("Extracting GAP embeddings...")
         X_all, valid_indices = extract_gap_embeddings(
             model, items, device=device,
             target_t=args.target_t,
             temporal_sampling=args.temporal_sampling,
+            target_voxel_size=args.target_voxel_size,
         )
         # Keep only items that were successfully embedded
         items = [items[i] for i in valid_indices]
@@ -79,32 +73,59 @@ def run_experiment(args):
     ################################
     # PREPARE CLASSIFICATION DATA
     ################################
-    # Filter to subjects with cohort labels
+
+    # Filter to subjects with cohort labels (to have a cohort label it must
+    # have y defined)
     cohort_mask = [item['cohort'] is not None for item in items]
     X = X_all[cohort_mask]
     items_cohort = [item for item, ok in zip(items, cohort_mask) if ok]
+
+    if args.use_age:
+        ages = np.array([item['age'] for item in items_cohort], dtype=np.float32)
+        if np.any(np.isnan(ages)):
+            raise ValueError("Missing age values found while --use_age is enabled")
+        age_mean = ages.mean()
+        age_std = ages.std()
+        if age_std == 0:
+            raise ValueError("Age standard deviation is zero; cannot z-normalize")
+        ages_z = (ages - age_mean) / age_std
+        X = np.hstack([X, ages_z.reshape(-1, 1)])
+        print("Appended z-normalized age as an extra feature column")
+
+    # Making it a binary classification problem
     y = np.array(
         [1 if item['cohort'] == 'headache' else 0 for item in items_cohort],
         dtype=int
     )
+    
+    # Extract patient IDs from items
+    patient_ids = np.array([
+        item['pid'][:-1] if item['pid'] and item['pid'][-1] in ['A', 'B'] else item['pid']
+        for item in items_cohort
+    ])
 
     print(f"Subjects with cohort labels: {len(y)}")
     print(f"Headache: {y.sum()}  Control: {(y == 0).sum()}")
     print(f"Prevalence: {y.mean():.3f}")
 
-    original_indices = np.arange(len(y))
     cohort_arr = y.copy()
 
     ################################
     # SELECT CLASSIFIERS
     ################################
-    MLs_to_use = ml_methods.MLs
+    foundational_mls = [
+        cls for cls in ml_methods.MLs if cls.__name__ != "NeuroStormClfHeadClassifier"
+    ] + [NeuroStormClfHeadClassifier]
+    foundational_mls = ml_methods.MLs
+    foundational_mls = [ml_methods.LogisticRegression_L1, ml_methods.LogisticRegression_L2]
+    
+    MLs_to_use = foundational_mls
     if args.ml_methods is not None:
-        method_dict = {cls.__name__: cls for cls in ml_methods.MLs}
+        method_dict = {cls.__name__: cls for cls in foundational_mls}
         MLs_to_use = [method_dict[n] for n in args.ml_methods if n in method_dict]
         if not MLs_to_use:
             print("Warning: No valid ML methods found. Using all methods.")
-            MLs_to_use = ml_methods.MLs
+            MLs_to_use = foundational_mls
 
     ################################
     # BOOTSTRAP LOO EXPERIMENTS
@@ -117,104 +138,97 @@ def run_experiment(args):
         model_results[model_name] = []
 
         for conf in ['all features']:
+
+            # Wrap liblinear logistic regression with one-vs-rest for multiclass
+            class OVR:
+                def __init__(self, random_state=None):
+                    #self.random_state = random_state
+                    self.model = OneVsRestClassifier(
+                        # change the model here
+                        # LogisticRegression_L1 / LogisticRegression_L2 / LogisticRegression_ElasticNet / NeuroStormClfHeadClassifier
+                        ML(random_state=random_state)
+                    )
+
+                def fit(self, X, y):
+                    self.model.fit(X, y)
+                    return self
+
+                def predict(self, X):
+                    return self.model.predict(X)
+
+                def predict_proba(self, X):
+                    return self.model.predict_proba(X)
+
+            # Use patient-based leave-one-out evaluation
+            results = leave_one_out_by_patient(
+                model_class=OVR,
+                X=X,
+                y=y,
+                patient_ids=patient_ids,
+                cohort=cohort_arr,
+                bootstrap_reps=args.bootstrap_reps,
+                seed=args.seed,
+                model_kwargs={'random_state': None},  # seed handled per bootstrap rep
+                is_classifier=True,
+                verbose=False,
+            )
+
             all_aurocs = []
-            pbar = tqdm(range(args.bootstrap_reps),
-                        desc=f"{conf} - {model_name}")
-
-            for seed in pbar:
-                rng = np.random.RandomState(seed)
-                shuffled_indices = np.arange(len(y))
-                rng.shuffle(shuffled_indices)
-
-                X_shuffled = X[shuffled_indices]
-                y_shuffled = y[shuffled_indices]
-                cohort_shuffled = cohort_arr[shuffled_indices]
-                original_indices_shuffled = original_indices[shuffled_indices]
-
-                loo = LeaveOneOut()
-                one_out_predict = np.zeros(len(y_shuffled)) - 1
-                one_out_predict_proba = np.zeros(len(y_shuffled)) - 1
-                one_out_target = np.zeros(len(y_shuffled)) - 1
-
-                for i, (train_idx, test_idx) in enumerate(loo.split(X_shuffled)):
-                    X_train = X_shuffled[train_idx]
-                    X_test = X_shuffled[test_idx]
-                    y_train = y_shuffled[train_idx]
-                    y_test = y_shuffled[test_idx]
-
-                    pipe = Pipeline([
-                        ("scaler", StandardScaler()),
-                        ("model", ML(random_state=seed)),
-                    ])
-
-                    with warnings.catch_warnings(action="ignore"):
-                        pipe.fit(X_train, y_train)
-
-                    # Train metrics
-                    for m in [balanced_accuracy_score, accuracy_score,
-                              precision_score, average_precision_score,
-                              f1_score, roc_auc_score, sensitivity, specificity, ppv]:
-                        res = pd.NA
-                        if m in [precision_score, f1_score]:
-                            res = m(y_train, pipe.predict(X_train), average="micro")
-                        elif m == average_precision_score:
-                            res = m(y_train, pipe.predict_proba(X_train)[:, 1], pos_label=1)
-                        elif m == roc_auc_score:
-                            res = m(y_train, pipe.predict_proba(X_train)[:, 1])
-                        else:
-                            res = m(y_train, pipe.predict(X_train))
-                        clf_metrics_data.append(
-                            [conf, model_name, seed, i, f"{m.__name__}_train", res]
-                        )
-
-                    one_out_predict[test_idx] = pipe.predict(X_test)
-                    one_out_predict_proba[test_idx] = pipe.predict_proba(X_test)[:, 1]
-                    one_out_target[test_idx] = y_test
-
-                assert np.all(one_out_target != -1), "Targets not saved correctly"
-                assert np.all(one_out_predict_proba != -1), "Probas missing"
-                assert np.all(one_out_predict != -1), "Predictions missing"
+            for bootstrap_rep in range(args.bootstrap_reps):
+                y_true = results['targets'][bootstrap_rep]
+                y_pred_proba = results['predictions_proba'][bootstrap_rep]
+                
+                # For binary classification, extract positive class probabilities for metrics
+                if y_pred_proba.ndim > 1 and y_pred_proba.shape[1] == 2:
+                    y_proba_for_metrics = y_pred_proba[:, 1]
+                else:
+                    y_proba_for_metrics = y_pred_proba
+                
+                cohort_rep = results['cohort'][bootstrap_rep]
+                original_idx_rep = results['original_indices'][bootstrap_rep]
 
                 model_results[model_name].append({
                     "conf": conf,
-                    "y_true": one_out_target.copy(),
-                    "y_score": one_out_predict_proba.copy(),
-                    "cohort": cohort_shuffled.copy(),
-                    "original_index": original_indices_shuffled.copy(),
+                    "y_true": y_true.copy(),
+                    "y_score": y_proba_for_metrics.copy(),
+                    "cohort": cohort_rep.copy(),
+                    "original_index": original_idx_rep.copy(),
                 })
 
-                current_auroc = None
-                for m in [balanced_accuracy_score, accuracy_score,
-                          precision_score, average_precision_score,
-                          f1_score, roc_auc_score, confusion_matrix,
-                          sensitivity, specificity, ppv]:
-                    res = pd.NA
-                    if m in [precision_score, f1_score]:
-                        res = m(one_out_target, one_out_predict, average="micro")
-                    elif m == average_precision_score:
-                        res = m(one_out_target, one_out_predict_proba, pos_label=1)
-                    elif m == roc_auc_score:
-                        res = m(one_out_target, one_out_predict_proba)
-                        current_auroc = res
-                    elif m == confusion_matrix:
-                        cm = confusion_matrix(one_out_target, one_out_predict,
-                                              labels=np.unique(y_shuffled))
-                        res = str(cm.flatten().tolist())
-                    else:
-                        res = m(one_out_target, one_out_predict)
-                    clf_metrics_data.append([conf, model_name, seed, 0, m.__name__, res])
+                # Get metrics from results (computed in evaluate_model)
+                bootstrap_metrics = results['metrics'][bootstrap_rep]
 
-                # Model size (last fitted pipeline's inner model)
-                try:
-                    clf_inner = pipe.named_steps['model']
-                    size = estimate_model_size(clf_inner, X_train.shape[1])
-                except Exception:
-                    size = np.nan
-                clf_metrics_data.append([conf, model_name, seed, 0, 'size', size])
+                metric_mapping = {
+                    'balanced_accuracy_score': 'balanced_accuracy',
+                    'accuracy_score': 'accuracy',
+                    'precision_score': 'precision',
+                    'average_precision_score': 'average_precision',
+                    'f1_score': 'f1',
+                    'roc_auc_score': 'roc_auc',
+                    'confusion_matrix': 'confusion_matrix',
+                }
 
-                if current_auroc is not None:
-                    all_aurocs.append(current_auroc)
-                    pbar.set_postfix({'Avg AUROC': f'{np.mean(all_aurocs):.3f}'})
+                for metric_func_name, result_key in metric_mapping.items():
+                    if result_key in bootstrap_metrics:
+                        clf_metrics_data.append([
+                            conf,
+                            model_name,
+                            bootstrap_rep,
+                            0,
+                            metric_func_name,
+                            bootstrap_metrics[result_key],
+                        ])
+
+                if results['model_sizes'] is not None and bootstrap_rep < len(results['model_sizes']):
+                    size = results['model_sizes'][bootstrap_rep]
+                    clf_metrics_data.append([conf, model_name, bootstrap_rep, 0, 'size', size])
+
+                if 'roc_auc' in bootstrap_metrics:
+                    all_aurocs.append(bootstrap_metrics['roc_auc'])
+
+            if all_aurocs:
+                avg_auroc = np.mean(all_aurocs)
+                print(f"{conf} - {model_name}: Avg AUROC = {avg_auroc:.3f}")
 
     ################################
     # SAVE RESULTS
@@ -256,13 +270,20 @@ if __name__ == "__main__":
     parser.add_argument('--temporal_sampling', type=str, default='tr_based',
                         choices=['tr_based', 'downsample', 'center_crop'],
                         help='Temporal resampling strategy (default: tr_based)')
+    parser.add_argument('--target_voxel_size', type=parse_voxel_size,
+                        default=(2.2, 2.2, 1.5),
+                        help="Target voxel size for spatial resampling, e.g. '2.2,2.2,1.5'")
     parser.add_argument('--seed', type=int, default=42,
                         help='Base random seed (default: 42)')
     parser.add_argument('--rdir', type=str, default='../results',
                         help='Results directory (default: ../results)')
     parser.add_argument('--bootstrap_reps', type=int, default=100,
                         help='Number of bootstrap LOO repetitions (default: 100)')
+    parser.add_argument('--visit', type=str, default='A', choices=['A', 'B', 'AB', 'AorB', 'BorA'],
+                        help='Visit filter: A (first visit), B (second visit), or AB (both) (default: A)')
     parser.add_argument('--ml_methods', type=str, nargs='+', default=None,
                         help='Specific ML methods to use (default: all from ml_methods.MLs)')
+    parser.add_argument('--use_age', action='store_true', default=False,
+                        help='Append patient age as an extra input feature (default: False)')
 
     run_experiment(parser.parse_args())

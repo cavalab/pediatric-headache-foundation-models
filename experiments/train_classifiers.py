@@ -7,6 +7,7 @@ from tqdm import tqdm
 import warnings
 
 
+from sklearn.multiclass import OneVsRestClassifier, OneVsOneClassifier
 from sklearn.model_selection import LeaveOneOut
 from sklearn.metrics import (
     balanced_accuracy_score, accuracy_score, precision_score, f1_score,
@@ -15,7 +16,8 @@ from sklearn.metrics import (
 
 # Custom module imports
 import ml_methods
-from utils import cohorts_as_dataframe, estimate_model_size, sensitivity, specificity, ppv
+from utils import cohorts_as_dataframe, estimate_model_size
+from evaluate_model import leave_one_out_by_patient
 
 
 def run_experiment(args):
@@ -25,12 +27,12 @@ def run_experiment(args):
     ################################
     # seed argument is used only if split=True. We are not doing this here,
     # we actually want to load all data and do a leave-one-out experiment.
-    X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
+    X, y, labels, patient_ids = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
         fc_data_dir=args.fc_data_dir, demographics_csv=args.demographics_csv,
-        scores_csv=args.scores_csv, normalize=args.normalize, flattened=True, split=False)
+        scores_csv=args.scores_csv, normalize=args.normalize, flattened=True, split=False,
+        visit=args.visit, include_age=args.use_age)
 
-    # Store original indices and cohort for later retrieval in original order
-    original_indices = np.arange(len(y))
+    # Store cohort for later retrieval in original order
     cohort = y.copy()  # y is the cohort label (0=control, 1=headache)
     original_prev = np.sum(y)/len(y)
     print("Final df size", X.shape, y.shape)
@@ -59,109 +61,96 @@ def run_experiment(args):
 
         for conf in ['all features']:
             all_aurocs = []
-            pbar = tqdm(range(args.bootstrap_reps), desc=f"{conf} - {model_name}")
-            for seed in pbar:
-                # Shuffle data for this trial using the seed
-                rng = np.random.RandomState(seed)
-                shuffled_indices = np.arange(len(y))
-                rng.shuffle(shuffled_indices)
+            
+            # Wrap liblinear logistic regression with one-vs-rest for multiclass
+            class OVR:
+                def __init__(self, random_state=None):
+                    #self.random_state = random_state
+                    self.model = OneVsRestClassifier(
+                        # change the model here
+                        # LogisticRegression_L1 / LogisticRegression_L2 / LogisticRegression_ElasticNet / NeuroStormClfHeadClassifier
+                        ML(random_state=random_state)
+                    )
+
+                def fit(self, X, y):
+                    self.model.fit(X, y)
+                    return self
+
+                def predict(self, X):
+                    return self.model.predict(X)
+
+                def predict_proba(self, X):
+                    return self.model.predict_proba(X)
                 
-                X_shuffled = X.iloc[shuffled_indices].reset_index(drop=True)
-                y_shuffled = y[shuffled_indices]
-                cohort_shuffled = cohort[shuffled_indices]
-                original_indices_shuffled = original_indices[shuffled_indices]
+            # Use new leave-one-out-by-patient function
+            loo_results = leave_one_out_by_patient(
+                OVR,
+                X, y, patient_ids,
+                cohort=cohort,
+                bootstrap_reps=args.bootstrap_reps,
+                seed=args.seed,
+                is_classifier=True,
+                verbose=False
+            )
+            
+            # Process results for each bootstrap repetition
+            for bootstrap_idx in range(args.bootstrap_reps):
+                one_out_predict = loo_results['predictions'][bootstrap_idx]
+                one_out_predict_proba = loo_results['predictions_proba'][bootstrap_idx]
+                one_out_target = loo_results['targets'][bootstrap_idx]
+                cohort_shuffled = loo_results['cohort'][bootstrap_idx]
+                original_indices_shuffled = loo_results['original_indices'][bootstrap_idx]
                 
-                assert original_prev == np.sum(y_shuffled)/len(y_shuffled), \
-                    "Shuffled data has a different prevalence from the original data"
-
-                loo = LeaveOneOut()
-
-                # subtracting 1 so empty values become negative - we can check for working experiments later
-                one_out_predict = np.zeros(len(y_shuffled)) - 1
-                one_out_predict_proba = np.zeros(len(y_shuffled)) - 1
-                one_out_target = np.zeros(len(y_shuffled)) - 1
-
-                for i, (train_index, test_index) in enumerate(loo.split(X_shuffled)):
-                    X_train, X_test = X_shuffled.iloc[train_index, :], X_shuffled.iloc[test_index, :]
-                    y_train, y_test = y_shuffled[train_index], y_shuffled[test_index]
-
-                    with warnings.catch_warnings(action="ignore"): # Lasso will spit a lot of convergence warnings
-                        clf = ML(random_state=seed).fit(X_train, y_train)
-
-                    # Evaluating on train
-                    for m in [balanced_accuracy_score, accuracy_score,
-                            precision_score, average_precision_score,
-                            f1_score, roc_auc_score, sensitivity, specificity, ppv]:
-
-                        res = pd.NA
-                        if m in [precision_score, f1_score]:
-                            res = m(y_train, clf.predict(X_train), average="micro")
-                        elif m == average_precision_score:
-                            res = m(y_train, clf.predict_proba(X_train)[:, 1], pos_label=1)
-                        elif m == roc_auc_score:
-                            y_score = clf.predict_proba(X_train)[:, 1]
-                            res = m(y_train, y_score)
-                        elif m == confusion_matrix:
-                            cm = confusion_matrix(y_train, clf.predict(X_train), labels=np.unique(y_train))
-                            res = str(cm.flatten().tolist())
-                        else:
-                            res = m(y_train, clf.predict(X_train))
-
-                        clf_metrics_data.append([conf, model_name, seed, i, f"{m.__name__}_train", res])
-
-                    # Saving predictions for test
-                    one_out_predict[test_index] = clf.predict(X_test)
-                    one_out_predict_proba[test_index] = clf.predict_proba(X_test)[:, 1] # extracting pred_proba for class 1
-                    one_out_target[test_index] = y_test
-
+                # For binary classification, extract positive class probabilities for metrics
+                if one_out_predict_proba.ndim > 1 and one_out_predict_proba.shape[1] == 2:
+                    y_proba_for_metrics = one_out_predict_proba[:, 1]
+                else:
+                    y_proba_for_metrics = one_out_predict_proba
+                
                 assert np.all(one_out_target != -1), "Targets are not being saved correctly"
-                assert np.all(one_out_predict_proba != -1), "Some predict probas are missing."
+                assert np.all(~np.isnan(one_out_predict_proba)).all() if isinstance(one_out_predict_proba, np.ndarray) else True, "Some predict probas are missing."
                 assert np.all(one_out_predict != -1), "Some predictions are missing."
 
                 # Store for plotting with original indices for retrieval in original order
                 model_results[model_name].append({
                     "conf" : conf, 
                     "y_true": one_out_target.copy(),
-                    "y_score": one_out_predict_proba.copy(),
+                    "y_score": y_proba_for_metrics.copy(),
                     "cohort": cohort_shuffled.copy(),
                     "original_index": original_indices_shuffled.copy(),
                 })
 
-                # From sklearn docs: In the binary case, balanced accuracy is equal
-                # to the arithmetic mean of sensitivity (true positive rate) and
-                # specificity (true negative rate).
-                current_auroc = None
-                for m in [balanced_accuracy_score, accuracy_score,
-                          precision_score, average_precision_score,
-                          f1_score, roc_auc_score, confusion_matrix,
-                          sensitivity, specificity, ppv]:
-
-                    res = pd.NA
-                    if m in [precision_score, f1_score]:
-                        res = m(one_out_target, one_out_predict, average="micro")
-                    elif m == average_precision_score:
-                        res = m(one_out_target, one_out_predict_proba, pos_label=1)
-                    elif m == roc_auc_score:
-                        y_score = one_out_predict_proba
-                        res = m(one_out_target, y_score)
-                        current_auroc = res
-                    elif m == confusion_matrix:
-                        cm = confusion_matrix(one_out_target, one_out_predict, labels=np.unique(y_shuffled))
-                        res = str(cm.flatten().tolist())
-                    else:
-                        res = m(one_out_target, one_out_predict)
-
-                    clf_metrics_data.append([conf, model_name, seed, 0, m.__name__, res])
-
-                # Calculating program size
-                size = estimate_model_size(clf, X_train.shape[1])
-                clf_metrics_data.append([conf, model_name, seed, 0, 'size', size])
+                # Get metrics from results (computed in evaluate_model)
+                bootstrap_metrics = loo_results['metrics'][bootstrap_idx]
                 
-                # Update progress bar with average AUROC
-                if current_auroc is not None:
-                    all_aurocs.append(current_auroc)
-                    avg_auroc = np.mean(all_aurocs)
-                    pbar.set_postfix({'Avg AUROC': f'{avg_auroc:.3f}'})
+                # Map metric names to their values
+                metric_mapping = {
+                    'balanced_accuracy_score': 'balanced_accuracy',
+                    'accuracy_score': 'accuracy',
+                    'precision_score': 'precision',
+                    'average_precision_score': 'average_precision',
+                    'f1_score': 'f1',
+                    'roc_auc_score': 'roc_auc',
+                    'confusion_matrix': 'confusion_matrix',
+                }
+                
+                # Add standard metrics
+                for metric_func_name, result_key in metric_mapping.items():
+                    if result_key in bootstrap_metrics:
+                        clf_metrics_data.append([conf, model_name, bootstrap_idx, 0, metric_func_name, bootstrap_metrics[result_key]])
+                
+                # Add model size for this bootstrap
+                if loo_results['model_sizes'] is not None and bootstrap_idx < len(loo_results['model_sizes']):
+                    size = loo_results['model_sizes'][bootstrap_idx]
+                    clf_metrics_data.append([conf, model_name, bootstrap_idx, 0, 'size', size])
+                
+                # Track AUROC for progress reporting
+                if 'roc_auc' in bootstrap_metrics:
+                    all_aurocs.append(bootstrap_metrics['roc_auc'])
+                
+            if all_aurocs:
+                avg_auroc = np.mean(all_aurocs)
+                print(f"{conf} - {model_name}: Avg AUROC = {avg_auroc:.3f}")
 
     ################################
     # SAVING THE RESULTS
@@ -197,7 +186,11 @@ if __name__ == "__main__":
                         help='Results directory (default: ../results)')
     parser.add_argument('--bootstrap_reps', type=int, default=100,
                         help='Number of bootstrap repetitions (default: 100)')
+    parser.add_argument('--visit', type=str, default='A', choices=['A', 'B', 'AB', 'AorB', 'BorA'],
+                        help='Visit filter: A (first visit), B (second visit), or AB (both) (default: A)')
     parser.add_argument('--ml_methods', type=str, nargs='+', default=None,
                         help='Specific ML methods to use (default: all from ml_methods.MLs)')
+    parser.add_argument('--use_age', action='store_true', default=False,
+                        help='Append patient age as an extra input feature (default: False)')
     
     run_experiment(parser.parse_args())

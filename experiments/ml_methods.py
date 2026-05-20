@@ -11,25 +11,45 @@ from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 from sklearn.svm import SVR
 
+import warnings
+from sklearn.exceptions import ConvergenceWarning
+warnings.filterwarnings("ignore", category=ConvergenceWarning)
 
 # Hardcoding methods and some variations
 
-
+# l1_ratio=0 instead of penalty='l2', l1_ratio=1 instead of penalty='l1',
 class LogisticRegression_L1(LogisticRegression):
-    def __init__(self, penalty='l1', random_state=None):
-        super().__init__(penalty=penalty, solver='liblinear', random_state=random_state)
+    def __init__(self, l1_ratio=1.0, random_state=None):
+        super().__init__(
+            # penalty=penalty,
+            l1_ratio=l1_ratio,
+            max_iter=1000,
+            # liblinear is good for binary clf. for multiclass (e.g. sub-headache identification)
+            # we need saga solver
+            solver='liblinear', # 'liblinear', saga
+            random_state=random_state
+        )
 
 class LogisticRegression_L2(LogisticRegression):
-    def __init__(self, penalty='l2', random_state=None):
-        super().__init__(penalty=penalty, random_state=random_state)
+    def __init__(self, l1_ratio=0.0, random_state=None):
+        super().__init__(
+            # penalty was deprecated in version 1.8 and will be removed in 1.10. Use l1_ratio instead. l1_ratio=0 for penalty='l2'
+            l1_ratio=l1_ratio,
+            max_iter=1000,
+            solver='liblinear', # solver='lbfgs', # this one handles single and multiclass
+            random_state=random_state)
 
-class LogisticRegression_CV(LogisticRegressionCV):
-    def __init__(self, penalty='elasticnet', cv=3, solver='saga',
-                 l1_ratios=[0.5], random_state=None):
+# Elasticnet
+class LogisticRegression_ElasticNet(LogisticRegression):
+    def __init__(self, # penalty='elasticnet', # cv=3,
+                 solver='saga', # only solver that handles 0<=l1_ration<=1.0
+                 l1_ratio=0.5, random_state=None):
         # saga is the only solver that works with elasticnet penalty
-        super().__init__(penalty=penalty, cv=cv, solver=solver,
-                         l1_ratios=l1_ratios, 
-                         n_jobs=10,
+        super().__init__(#penalty=penalty, # cv=cv,
+                         solver=solver,
+                         l1_ratio=l1_ratio, 
+                         max_iter=1000,
+                         # n_jobs=10, deprecated
                          random_state=random_state)
 
 
@@ -137,7 +157,7 @@ class GradientBoostingClassifier_constrained_depth3_estimators5(GradientBoosting
 MLs = [
     LogisticRegression_L1,
     LogisticRegression_L2,
-    # LogisticRegression_CV,
+    LogisticRegression_ElasticNet,
 
     DecisionTreeClassifier,
     # DecisionTreeClassifier_depth3,

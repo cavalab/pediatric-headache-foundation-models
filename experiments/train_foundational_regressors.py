@@ -30,12 +30,15 @@ from sklearn.metrics import (
 )
 
 import ml_methods
+from neurostorm_head_ml import NeuroStormRegHeadRegressor
 from utils import estimate_model_size
 from foundational_utils import (
     load_fmri_items,
     load_neurostorm_model,
     extract_gap_embeddings,
+    parse_voxel_size
 )
+from evaluate_model import leave_one_out_by_patient
 
 VALID_TARGETS = ['age', 'hit6_total', 'csi_total']
 
@@ -65,12 +68,14 @@ def run_experiment(args):
             demographics_csv=args.demographics_csv,
             fc_path=args.fc_path,
             scores_csv=args.scores_csv,
+            visit=args.visit,
         )
         print("Extracting GAP embeddings...")
         X_all, valid_indices = extract_gap_embeddings(
             model, items, device=device,
             target_t=args.target_t,
             temporal_sampling=args.temporal_sampling,
+            target_voxel_size=args.target_voxel_size,
         )
         items = [items[i] for i in valid_indices]
         print(f"Extracted embeddings: {X_all.shape}")
@@ -86,6 +91,21 @@ def run_experiment(args):
     target_mask = [item[args.target] is not None for item in items]
     X = X_all[target_mask]
     items_target = [item for item, ok in zip(items, target_mask) if ok]
+
+    if args.use_age:
+        if args.target == 'age':
+            raise ValueError("Cannot use age as input feature when --target age")
+        ages = np.array([item['age'] for item in items_target], dtype=np.float32)
+        if np.any(np.isnan(ages)):
+            raise ValueError("Missing age values found while --use_age is enabled")
+        age_mean = ages.mean()
+        age_std = ages.std()
+        if age_std == 0:
+            raise ValueError("Age standard deviation is zero; cannot z-normalize")
+        ages_z = (ages - age_mean) / age_std
+        X = np.hstack([X, ages_z.reshape(-1, 1)])
+        print("Appended z-normalized age as an extra feature column")
+
     y = np.array([item[args.target] for item in items_target], dtype=np.float32)
     cohort_arr = np.array(
         [1 if item['cohort'] == 'headache' else 0
@@ -104,18 +124,25 @@ def run_experiment(args):
         y = y_scaler.fit_transform(y.reshape(-1, 1)).ravel()
         print(f"Y normalized — mean: {np.mean(y):.6f}  std: {np.std(y):.6f}")
 
-    original_indices = np.arange(len(y))
+    # Extract patient IDs from items
+    patient_ids = np.array([
+        item['pid'][:-1] if item['pid'] and item['pid'][-1] in ['A', 'B'] else item['pid']
+        for item in items_target
+    ])
 
     ################################
     # SELECT REGRESSORS
     ################################
-    MLs_to_use = ml_methods.Regressors
+    foundational_regressors = [
+        cls for cls in ml_methods.Regressors if cls.__name__ != "NeuroStormRegHeadRegressor"
+    ] + [NeuroStormRegHeadRegressor]
+    MLs_to_use = foundational_regressors
     if args.ml_methods is not None:
-        method_dict = {cls.__name__: cls for cls in ml_methods.Regressors}
+        method_dict = {cls.__name__: cls for cls in foundational_regressors}
         MLs_to_use = [method_dict[n] for n in args.ml_methods if n in method_dict]
         if not MLs_to_use:
             print("Warning: No valid ML methods found. Using all methods.")
-            MLs_to_use = ml_methods.Regressors
+            MLs_to_use = foundational_regressors
 
     ################################
     # METRIC DEFINITIONS
@@ -155,80 +182,48 @@ def run_experiment(args):
         pbar = tqdm(range(args.bootstrap_reps),
                     desc=f"all features - {model_name}")
 
-        for seed in pbar:
-            rng = np.random.RandomState(seed)
-            shuffled_indices = np.arange(len(y))
-            rng.shuffle(shuffled_indices)
+        # Use patient-based leave-one-out evaluation
+        results = leave_one_out_by_patient(
+            model_class=ML,
+            X=X,
+            y=y,
+            patient_ids=patient_ids,
+            cohort=cohort_arr,
+            bootstrap_reps=args.bootstrap_reps,
+            seed=args.seed,
+            model_kwargs={'random_state': None},  # seed handled per bootstrap rep
+            is_classifier=False,
+            verbose=False,
+        )
 
-            X_shuffled = X[shuffled_indices]
-            y_shuffled = y[shuffled_indices]
-            cohort_shuffled = cohort_arr[shuffled_indices]
-            original_indices_shuffled = original_indices[shuffled_indices]
+        for bootstrap_rep in pbar:
+            y_pred_normalized = results['predictions'][bootstrap_rep]
+            y_true_normalized = results['targets'][bootstrap_rep]
 
-            loo = LeaveOneOut()
-            one_out_predict = np.zeros(len(y_shuffled))
-            one_out_target = np.zeros(len(y_shuffled))
+            # Unscale if labels were scaled
+            y_pred_final = y_pred_normalized
+            y_true_final = y_true_normalized
+            if args.label_scaling:
+                y_pred_final = y_scaler.inverse_transform(y_pred_normalized.reshape(-1, 1)).ravel()
+                y_true_final = y_scaler.inverse_transform(y_true_normalized.reshape(-1, 1)).ravel()
 
-            for i, (train_idx, test_idx) in enumerate(loo.split(X_shuffled)):
-                X_train = X_shuffled[train_idx]
-                X_test = X_shuffled[test_idx]
-                y_train = y_shuffled[train_idx]
-                y_test = y_shuffled[test_idx]
-
-                pipe = Pipeline([
-                    ("scaler", StandardScaler()),
-                    ("model", ML(random_state=args.seed + seed)),
-                ])
-
-                with warnings.catch_warnings(action="ignore"):
-                    pipe.fit(X_train, y_train)
-
-                # Train metrics
-                y_train_pred = pipe.predict(X_train)
-                y_train_pred_train = y_train_pred
-                y_train_train = y_train
-                if args.label_scaling:
-                    y_train_pred_train = y_scaler.inverse_transform(y_train_pred.reshape(-1, 1)).ravel()
-                    y_train_train = y_scaler.inverse_transform(y_train.reshape(-1, 1)).ravel()
-                for metric_name, metric_func in metrics_to_compute:
-                    res = metric_func(y_train_train, y_train_pred_train)
-                    reg_metrics_data.append(
-                        ['all features', model_name, seed, i,
-                         f"{metric_name}_train", res]
-                    )
-
-                y_pred_normalized = pipe.predict(X_test)
-                y_pred_final = y_pred_normalized
-                y_test_final = y_test
-                if args.label_scaling:
-                    y_pred_final = y_scaler.inverse_transform(y_pred_normalized.reshape(-1, 1)).ravel()
-                    y_test_final = y_scaler.inverse_transform(y_test.reshape(-1, 1)).ravel()
-                one_out_predict[test_idx] = y_pred_final
-                one_out_target[test_idx] = y_test_final
+            cohort_rep = results['cohort'][bootstrap_rep]
+            original_idx_rep = results['original_indices'][bootstrap_rep]
 
             model_results[model_name].append({
                 "conf": 'all features',
-                "y_true": one_out_target.copy(),
-                "y_pred": one_out_predict.copy(),
-                "cohort": cohort_shuffled.copy(),
-                "original_index": original_indices_shuffled.copy(),
+                "y_true": y_true_final.copy(),
+                "y_pred": y_pred_final.copy(),
+                "cohort": cohort_rep.copy(),
+                "original_index": original_idx_rep.copy(),
             })
 
-            current_r2 = r2_score(one_out_target, one_out_predict)
+            current_r2 = r2_score(y_true_final, y_pred_final)
             for metric_name, metric_func in metrics_to_compute:
-                res = metric_func(one_out_target, one_out_predict)
+                res = metric_func(y_true_final, y_pred_final)
                 reg_metrics_data.append(
-                    ['all features', model_name, seed, 0, metric_name, res]
+                    ['all features', model_name, bootstrap_rep, 0, metric_name, res]
                 )
-
-            try:
-                reg_inner = pipe.named_steps['model']
-                size = estimate_model_size(reg_inner, X_train.shape[1])
-            except Exception:
-                size = np.nan
-            reg_metrics_data.append(
-                ['all features', model_name, seed, 0, 'size', size]
-            )
 
             all_r2_scores.append(current_r2)
             pbar.set_postfix({'Avg R2': f'{np.mean(all_r2_scores):.3f}'})
@@ -276,15 +271,22 @@ if __name__ == "__main__":
     parser.add_argument('--temporal_sampling', type=str, default='tr_based',
                         choices=['tr_based', 'downsample', 'center_crop'],
                         help='Temporal resampling strategy (default: tr_based)')
+    parser.add_argument('--target_voxel_size', type=parse_voxel_size,
+                        default=(2.2, 2.2, 1.5),
+                        help="Target voxel size for spatial resampling, e.g. '2.2,2.2,1.5'")
     parser.add_argument('--seed', type=int, default=42,
                         help='Base random seed (default: 42)')
     parser.add_argument('--rdir', type=str, default='../results',
                         help='Results directory (default: ../results)')
     parser.add_argument('--bootstrap_reps', type=int, default=100,
                         help='Number of bootstrap LOO repetitions (default: 100)')
+    parser.add_argument('--visit', type=str, default='A', choices=['A', 'B', 'AB', 'AorB', 'BorA'],
+                        help='Visit filter: A (first visit), B (second visit), or AB (both) (default: A)')
     parser.add_argument('--ml_methods', type=str, nargs='+', default=None,
                         help='Specific ML methods to use (default: all from ml_methods.Regressors)')
     parser.add_argument('--label_scaling', action='store_true', default=False,
                         help='Normalize regression target with StandardScaler (default: True)')
+    parser.add_argument('--use_age', action='store_true', default=False,
+                        help='Append patient age as an extra input feature (default: False)')
 
     run_experiment(parser.parse_args())

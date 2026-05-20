@@ -99,7 +99,7 @@ def explain_classifier(args):
     X, y, labels = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
         fc_data_dir=args.fc_data_dir, demographics_csv=args.demographics_csv,
         scores_csv=args.scores_csv,
-        normalize=args.normalize, flattened=True, split=False)
+        normalize=args.normalize, flattened=True, split=False, visit=args.visit)
 
     print("Final df size", X.shape, y.shape)
 
@@ -181,4 +181,6 @@ if __name__ == "__main__":
                         help='Maximum number of features to extract (default: 16)')
     parser.add_argument('--model_to_save', type=str, default='GradientBoostingClassifier',
                         help='Model name whose features will be saved (default: GradientBoostingClassifier)')
+    parser.add_argument('--visit', type=str, default='A', choices=['A', 'B', 'AB', 'AorB', 'BorA'],
+                        help='Visit filter: A (first visit), B (second visit), or AB (both) (default: A)')
     explain_classifier(parser.parse_args())

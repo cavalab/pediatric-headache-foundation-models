@@ -6,6 +6,7 @@ All preprocessing mirrors the logic documented in the notebook
 'off the shelf clf.ipynb'.
 """
 
+import argparse
 import os
 import re
 import sys
@@ -25,6 +26,20 @@ from utils import read_data
 # ---------------------------------------------------------------------------
 # Note: fMRI preprocessing is now handled entirely with FSL.
 # See data/Resting_FMRI/apply_preprocess.sh for the FSL preprocessing script.
+
+def parse_voxel_size(value):
+    parts = [p.strip() for p in value.split(',')]
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError(
+            "--target_voxel_size must be three comma-separated values, e.g. '2.2,2.2,1.5'"
+        )
+    try:
+        return tuple(float(p) for p in parts)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "--target_voxel_size values must be numeric"
+        ) from exc
+
 
 def select_middle_96(img):
     """
@@ -260,10 +275,31 @@ def _pid_from_path(path):
     return m.group(1) if m else os.path.splitext(os.path.basename(path))[0]
 
 
+def _strip_extensions(filename):
+    """
+    Strip known file extensions (.nii, .nii.gz, .csv) from filename.
+    Returns the base name (e.g., PEDML_001A from PEDML_001A.nii.gz).
+    """
+    # Remove all known extensions in sequence
+    name = filename
+    for ext in ['.csv', '.nii.gz', '.nii']:
+        if name.endswith(ext):
+            name = name[:-len(ext)]
+            break
+    return name
+
+
 def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
-                    require_shape=(90, 90, 60, 120)):
+                    require_shape=(90, 90, 60, 120), visit='A'):
     """
     Discover NIfTI files in fmri_dir and attach cohort/age/score labels.
+
+    Parameters
+    ----------
+    visit : str, default='A'
+        Visit filter: 'A' for first visit only, 'B' for second visit only, 
+        'AB' for both visits, 'AorB' for A if available else B per patient,
+        'BorA' for B if available else A per patient
 
     Returns a list of dicts with keys:
         pid, path, img, shape, cohort, age, hit6_total, csi_total
@@ -293,17 +329,69 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
     ).set_index('sid_demo')
 
     files = sorted(glob.glob(os.path.join(fmri_dir, '*.nii*'))) # can be either .nii or .nii.gz
+    
+    # For 'AorB' mode, group files by patient and select A if available, else B
+    if visit == 'AorB':
+        from collections import defaultdict
+        patient_files = defaultdict(lambda: {'A': None, 'B': None})
+        for p in files:
+            basename = os.path.basename(p)
+            name = _strip_extensions(basename)  # Get just 'PEDML_001A' part
+            if name and name[-1] in ['A', 'B']:
+                visit_suffix = name[-1]
+                patient_id = name[:-1]  # Remove visit suffix to get base patient ID
+                patient_files[patient_id][visit_suffix] = p
+        
+        # Select files: prefer A if available, else B
+        files = []
+        for patient_id in sorted(patient_files.keys()):
+            if patient_files[patient_id]['A'] is not None:
+                files.append(patient_files[patient_id]['A'])
+            elif patient_files[patient_id]['B'] is not None:
+                files.append(patient_files[patient_id]['B'])
+    
+    # For 'BorA' mode, group files by patient and select B if available, else A
+    elif visit == 'BorA':
+        from collections import defaultdict
+        patient_files = defaultdict(lambda: {'A': None, 'B': None})
+        for p in files:
+            basename = os.path.basename(p)
+            name = _strip_extensions(basename)  # Get just 'PEDML_001A' part
+            if name and name[-1] in ['A', 'B']:
+                visit_suffix = name[-1]
+                patient_id = name[:-1]  # Remove visit suffix to get base patient ID
+                patient_files[patient_id][visit_suffix] = p
+        
+        # Select files: prefer B if available, else A
+        files = []
+        for patient_id in sorted(patient_files.keys()):
+            if patient_files[patient_id]['B'] is not None:
+                files.append(patient_files[patient_id]['B'])
+            elif patient_files[patient_id]['A'] is not None:
+                files.append(patient_files[patient_id]['A'])
+    
     items = []
     for p in files:
+        # Filter by visit suffix (A or B in filename)
+        if visit not in ['AB', 'AorB', 'BorA']:
+            basename = os.path.basename(p)
+            name = _strip_extensions(basename)  # Get just 'PEDML_001A' part
+            if name and name[-1] in ['A', 'B']:
+                if name[-1] != visit:
+                    continue  # Skip if visit doesn't match
+            
         try:
             img = nib.load(p)
         except Exception as e:
             print(f"FAILED to load {p}: {e}")
             continue
 
-        if require_shape is not None and img.shape != tuple(require_shape):
-            print(f"SKIP {p}: shape {img.shape} != required {require_shape}")
-            continue
+        # Not using that --- it is better to just find a good setting for the
+        # preprocessing to get our image close to 96x96x96, because different
+        # preprocessing pipelines may generate different shapes
+        # if require_shape is not None and img.shape != tuple(require_shape):
+        #     print(f"SKIP {p}: shape {img.shape} != required {require_shape}")
+        #     continue
 
         pid = _pid_from_path(p)
 
@@ -379,7 +467,7 @@ def load_neurostorm_model(neurostorm_path, device='cpu'):
 
     model = load_model("neurostorm", hparams=hparams)
 
-    checkpoint_path = ns_path / "pretrained_models" / "pt_fmrifound_mae_ratio0.5.ckpt"
+    checkpoint_path = ns_path / "pretrained_models" / "pt_fmrifound_mae_ratio0.8.ckpt"
     checkpoint = torch.load(str(checkpoint_path), map_location=device)
     state_dict = checkpoint['state_dict']
 
@@ -402,7 +490,7 @@ def load_neurostorm_model(neurostorm_path, device='cpu'):
 # ---------------------------------------------------------------------------
 
 def extract_gap_embeddings(model, items, device='cpu', target_t=20,
-                           temporal_sampling='tr_based'):
+                           temporal_sampling='tr_based', target_voxel_size=(2.2, 2.2, 1.5)):
     """
     Extract Global Average Pooling embeddings from the NeuroSTORM backbone.
 
@@ -412,6 +500,7 @@ def extract_gap_embeddings(model, items, device='cpu', target_t=20,
         device: torch device
         target_t: target number of temporal frames
         temporal_sampling: 'tr_based' | 'downsample' | 'center_crop'
+        target_voxel_size: tuple of (x, y, z) voxel sizes for spatial resampling
 
     Returns
     -------
@@ -422,7 +511,6 @@ def extract_gap_embeddings(model, items, device='cpu', target_t=20,
 
     # Use default preprocessing pipeline
     preprocessing_steps = None  # Use default
-    target_voxel_size = (2.2, 2.2, 1.5)
 
     for i, item in enumerate(items):
         try:
