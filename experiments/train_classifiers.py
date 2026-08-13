@@ -27,7 +27,7 @@ def run_experiment(args):
     ################################
     # seed argument is used only if split=True. We are not doing this here,
     # we actually want to load all data and do a leave-one-out experiment.
-    X, y, labels, patient_ids = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
+    X, y, labels, patient_ids, sex = cohorts_as_dataframe(seed=args.seed, data_dir=args.data_dir,
         fc_data_dir=args.fc_data_dir, demographics_csv=args.demographics_csv,
         scores_csv=args.scores_csv, normalize=args.normalize, flattened=True, split=False,
         visit=args.visit, include_age=args.use_age)
@@ -86,6 +86,7 @@ def run_experiment(args):
             loo_results = leave_one_out_by_patient(
                 OVR,
                 X, y, patient_ids,
+                sex=sex,
                 cohort=cohort,
                 bootstrap_reps=args.bootstrap_reps,
                 seed=args.seed,
@@ -100,6 +101,8 @@ def run_experiment(args):
                 one_out_target = loo_results['targets'][bootstrap_idx]
                 cohort_shuffled = loo_results['cohort'][bootstrap_idx]
                 original_indices_shuffled = loo_results['original_indices'][bootstrap_idx]
+                patient_ids_shuffled = loo_results['patient_ids'][bootstrap_idx]
+                sex_shuffled = loo_results['sex'][bootstrap_idx]
                 
                 # For binary classification, extract positive class probabilities for metrics
                 if one_out_predict_proba.ndim > 1 and one_out_predict_proba.shape[1] == 2:
@@ -118,6 +121,8 @@ def run_experiment(args):
                     "y_score": y_proba_for_metrics.copy(),
                     "cohort": cohort_shuffled.copy(),
                     "original_index": original_indices_shuffled.copy(),
+                    "patient_ids": patient_ids_shuffled.copy(),
+                    "sex": sex_shuffled.copy(),
                 })
 
                 # Get metrics from results (computed in evaluate_model)

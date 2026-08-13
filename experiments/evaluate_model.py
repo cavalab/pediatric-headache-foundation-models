@@ -202,6 +202,7 @@ def leave_one_out_by_patient(
     X,
     y,
     patient_ids: np.ndarray,
+    sex: np.ndarray,
     cohort: Optional[np.ndarray] = None,
     bootstrap_reps: int = 30,
     seed: int = 42,
@@ -227,6 +228,9 @@ def leave_one_out_by_patient(
     patient_ids : np.ndarray
         Patient IDs for each sample. Samples with the same base ID (e.g., PEDML_001)
         will be grouped together, regardless of visit suffix (A, B, etc.).
+    sex : np.ndarray
+        Sex labels for each sample aligned with patient_ids. Stored in the
+        bootstrap results.
     cohort : np.ndarray, optional
         Cohort labels (0=control, 1=headache) for storing with predictions.
         If None, will be set to zeros.
@@ -257,8 +261,10 @@ def leave_one_out_by_patient(
             Cohort labels for each bootstrap repetition.
         - 'original_indices': np.ndarray of shape (n_bootstrap, n_samples)
             Original indices for each bootstrap repetition.
-        - 'patient_ids': np.ndarray of shape (n_samples,)
-            Patient IDs for all samples.
+        - 'patient_ids': np.ndarray of shape (n_bootstrap, n_samples)
+            Patient IDs for all samples in bootstrap order.
+        - 'sex': np.ndarray of shape (n_bootstrap, n_samples)
+            Sex labels for all samples in bootstrap order.
         - 'unique_patients': list
             List of unique patient base IDs (e.g., PEDML_001 from PEDML_001A).
         - 'n_samples_per_patient': np.ndarray
@@ -281,6 +287,9 @@ def leave_one_out_by_patient(
     
     # Remove random_state from model_kwargs if present (we set it explicitly per fold)
     model_kwargs = {k: v for k, v in model_kwargs.items() if k != 'random_state'}
+
+    if len(sex) != len(y):
+        raise ValueError("sex must have the same length as y when provided")
     
     if cohort is None:
         cohort = np.zeros(len(y), dtype=int)
@@ -319,6 +328,8 @@ def leave_one_out_by_patient(
     all_targets = []
     all_cohorts = []
     all_indices = []
+    all_patient_ids = []
+    all_sex = []
     all_metrics = {}
     all_model_sizes = []
     
@@ -342,6 +353,7 @@ def leave_one_out_by_patient(
         cohort_shuffled = cohort[bootstrap_indices]
         original_indices_shuffled = original_indices[bootstrap_indices]
         patient_ids_shuffled = patient_ids[bootstrap_indices]
+        sex_shuffled = sex[bootstrap_indices]
 
         if verbose:
             preview_n = min(5, n_samples)
@@ -359,6 +371,8 @@ def leave_one_out_by_patient(
         targets = np.full(n_samples, np.nan)
         cohorts_out = np.full(n_samples, np.nan, dtype=int)
         original_indices_out = np.full(n_samples, -1, dtype=int)
+        patient_ids_out = np.full(n_samples, None, dtype=object)
+        sex_out = np.full(n_samples, None, dtype=object)
         predictions_proba = np.full((n_samples, n_classes), np.nan)
         current_train_score = np.nan
 
@@ -414,6 +428,8 @@ def leave_one_out_by_patient(
                 targets[test_indices] = y_test
                 cohorts_out[test_indices] = cohort_shuffled[test_indices]
                 original_indices_out[test_indices] = original_indices_shuffled[test_indices]
+                patient_ids_out[test_indices] = patient_ids_shuffled[test_indices]
+                sex_out[test_indices] = sex_shuffled[test_indices]
                 
                 if is_classifier:
                     if hasattr(model, 'predict_proba'):
@@ -433,6 +449,8 @@ def leave_one_out_by_patient(
         all_targets.append(targets)
         all_cohorts.append(cohorts_out)
         all_indices.append(original_indices_out)
+        all_patient_ids.append(patient_ids_out)
+        all_sex.append(sex_out)
         
         # Calculate metrics and model size
         if is_classifier:
@@ -491,10 +509,10 @@ def leave_one_out_by_patient(
         'targets': np.array(all_targets),
         'cohort': np.array(all_cohorts),
         'original_indices': np.array(all_indices),
-        # 'patient_ids': patient_ids,  # Return base patient IDs
-        # 'unique_patients': unique_patients,
-        # 'n_samples_per_patient': n_samples_per_patient,
+        'patient_ids': np.array(all_patient_ids, dtype=object),
     }
+
+    results['sex'] = np.array(all_sex, dtype=object)
     
     results['metrics'] = all_metrics
     results['model_sizes'] = np.array(all_model_sizes) if all_model_sizes else None

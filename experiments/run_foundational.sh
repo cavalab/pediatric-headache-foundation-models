@@ -11,7 +11,8 @@
 RESULTS_DIR="../results/"
 BOOTSTRAP_REPS=100
 VISIT="AB"
-USE_AGE_FLAG="--use_age"
+# USE_AGE_FLAG="--use_age"
+USE_AGE_FLAG=""
 # Set USE_AGE_FLAG="--use_age" to append patient age as an extra feature.
 if [ -n "$USE_AGE_FLAG" ]; then
     RESULTS_DIR="${RESULTS_DIR%/}_with_age/"

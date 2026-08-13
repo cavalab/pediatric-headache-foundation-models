@@ -120,6 +120,7 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
         - 'sample_id': Full sample ID (with visit suffix A/B)
         - 'connectivity': Connectivity matrix (flattened or reshaped based on flattened param)
         - 'cohort': 'control' or 'headache' (None if not in demographics)
+        - 'sex': 'M' or 'F' (None if not in demographics)
         - 'age': Age from demographics (None if not found)
         - 'hit6_total': HIT6 score (None if not found)
         - 'csi_total': CSI score (None if not found)
@@ -128,7 +129,7 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
     # Load demographics and scores
     demographics = pd.read_csv(
         demographics_csv,
-        usecols=['sid_demo', 'cohort', 'age']
+        usecols=['sid_demo', 'cohort', 'age', 'sex']
     ).set_index('sid_demo')
 
     scores = pd.read_excel(
@@ -253,6 +254,7 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
             'connectivity': connectivity,
             'cohort': None,
             'age': None,
+            'sex': None,
             'hit6_total': None,
             'csi_total': None,
         }
@@ -263,6 +265,7 @@ def load_functional_connectivity(fc_data_dir, demographics_csv, scores_csv, *,
             # cohort 5 = healthy control; all others are headache subtypes
             entry['cohort'] = 'control' if cohort_code == 5 else 'headache'
             entry['age'] = demographics.loc[sample_id, 'age']
+            entry['sex'] = {1: 'M', 2: 'F'}.get(demographics.loc[sample_id, 'sex'])
         
         # Add scores
         for score in ['hit6_total', 'csi_total']:
@@ -318,6 +321,8 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
         Region labels from HCP atlas
     patient_ids : np.ndarray
         Patient IDs for each sample
+    sex : np.ndarray
+        Sex labels for each sample ('M' or 'F')
     """
     
     # Load functional connectivity data as list of items
@@ -329,12 +334,14 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
     # Extract arrays from items
     connectivity_data = []
     age_data = []
+    sex_data = []
     cohort_labels = []
     patient_ids_list = []
     
     for item in items:
         connectivity_data.append(item['connectivity'])
         age_data.append(item['age'])
+        sex_data.append(item['sex'])
         # Convert cohort string to binary label (0=control, 1=headache)
         cohort_label = 0 if item['cohort'] == 'control' else 1
         cohort_labels.append(cohort_label)
@@ -384,7 +391,8 @@ def cohorts_as_dataframe(*, seed, data_dir, fc_data_dir,
         # Reshape to (N, 1, 48, 48)
         X = X.reshape(-1, 1, 48, 48)
     
-    return X, y, labels, patient_ids
+    sex = np.array(sex_data, dtype=object)
+    return X, y, labels, patient_ids, sex
 
 
 

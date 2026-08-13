@@ -21,12 +21,10 @@ from pathlib import Path
 from utils import read_data
 
 
-# ---------------------------------------------------------------------------
 # Spatial / temporal preprocessing
 # ---------------------------------------------------------------------------
 # Note: fMRI preprocessing is now handled entirely with FSL.
 # See data/Resting_FMRI/apply_preprocess.sh for the FSL preprocessing script.
-
 def parse_voxel_size(value):
     parts = [p.strip() for p in value.split(',')]
     if len(parts) != 3:
@@ -302,7 +300,7 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
         'BorA' for B if available else A per patient
 
     Returns a list of dicts with keys:
-        pid, path, img, shape, cohort, age, hit6_total, csi_total
+        pid, path, img, shape, cohort, age, sex, hit6_total, csi_total
     """
 
     if fc_path:
@@ -320,7 +318,7 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
 
     demographics = pd.read_csv(
         demographics_csv,
-        usecols=['sid_demo', 'cohort', 'age']
+        usecols=['sid_demo', 'cohort', 'age', 'sex']
     ).set_index('sid_demo')
 
     scores = pd.read_excel(
@@ -408,6 +406,7 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
             'shape': img.shape,
             'cohort': None,
             'age': None,
+            'sex': None,
             'hit6_total': None,
             'csi_total': None,
         }
@@ -417,6 +416,7 @@ def load_fmri_items(fmri_dir, demographics_csv, scores_csv, fc_path='',
             # cohort 5 = healthy control; all others are headache subtypes
             entry['cohort'] = 'control' if cohort_code == 5 else 'headache'
             entry['age'] = demographics.loc[pid, 'age']
+            entry['sex'] = {1: 'M', 2: 'F'}.get(demographics.loc[pid, 'sex'], np.nan)
 
         for score in ['hit6_total', 'csi_total']:
             if pid in scores.index:

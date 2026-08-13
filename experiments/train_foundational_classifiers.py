@@ -79,6 +79,7 @@ def run_experiment(args):
     cohort_mask = [item['cohort'] is not None for item in items]
     X = X_all[cohort_mask]
     items_cohort = [item for item, ok in zip(items, cohort_mask) if ok]
+    sex = np.array([item['sex'] for item in items_cohort], dtype=object)
 
     if args.use_age:
         ages = np.array([item['age'] for item in items_cohort], dtype=np.float32)
@@ -165,6 +166,7 @@ def run_experiment(args):
                 X=X,
                 y=y,
                 patient_ids=patient_ids,
+                sex=sex,
                 cohort=cohort_arr,
                 bootstrap_reps=args.bootstrap_reps,
                 seed=args.seed,
@@ -186,6 +188,8 @@ def run_experiment(args):
                 
                 cohort_rep = results['cohort'][bootstrap_rep]
                 original_idx_rep = results['original_indices'][bootstrap_rep]
+                patient_ids_rep = results['patient_ids'][bootstrap_rep]
+                sex_rep = results['sex'][bootstrap_rep]
 
                 model_results[model_name].append({
                     "conf": conf,
@@ -193,6 +197,8 @@ def run_experiment(args):
                     "y_score": y_proba_for_metrics.copy(),
                     "cohort": cohort_rep.copy(),
                     "original_index": original_idx_rep.copy(),
+                    "patient_ids": patient_ids_rep.copy(),
+                    "sex": sex_rep.copy(),
                 })
 
                 # Get metrics from results (computed in evaluate_model)
