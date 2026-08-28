@@ -24,7 +24,7 @@ from utils import read_data
 # Spatial / temporal preprocessing
 # ---------------------------------------------------------------------------
 # Note: fMRI preprocessing is now handled entirely with FSL.
-# See data/Resting_FMRI/apply_preprocess.sh for the FSL preprocessing script.
+# See data/README.md for the CONN preprocessing instructions.
 def parse_voxel_size(value):
     parts = [p.strip() for p in value.split(',')]
     if len(parts) != 3:
